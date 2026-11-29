@@ -1,0 +1,32 @@
+[package]
+name = "tuna-system-helper"
+description = "Root helper of TunaOS System: asks polkit, then runs bootc."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+# A scripted bootc and an authority that says yes, for the app's screenshots
+# and tests on a session bus. Never in a release build of the helper.
+mock = []
+
+[[bin]]
+name = "tuna-system-helper"
+path = "src/main.rs"
+
+[[bin]]
+name = "tuna-system-mock-helper"
+path = "src/bin/mock.rs"
+required-features = ["mock"]
+
+[dependencies]
+tuna-system-core.workspace = true
+async-trait = "0.1"
+thiserror.workspace = true
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "sync", "time", "signal"] }
+
+[lints]
+workspace = true

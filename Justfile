@@ -1,0 +1,42 @@
+# TunaOS System task surface. `just check` is what CI runs.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+default:
+    @just --list
+
+# The command CI invokes.
+check: fmt-check lint test data-check
+
+fmt:
+    cargo fmt --all
+
+fmt-check:
+    cargo fmt --all -- --check
+
+lint:
+    cargo clippy --workspace --all-targets --features tuna-system-helper/mock -- -D warnings
+
+# Unit tests of the data layer and the helper, with the scripted test helper.
+test:
+    cargo test --workspace --features tuna-system-helper/mock
+
+# Files that the system reads: desktop entry, metainfo, D-Bus and polkit policy.
+data-check:
+    desktop-file-validate data/org.tunaos.System.desktop
+    appstreamcli validate --no-net data/org.tunaos.System.metainfo.xml
+    xmllint --noout data/org.tunaos.System.metainfo.xml data/org.tunaos.System1.policy data/org.tunaos.System1.conf
+    python3 scripts/check-polkit-actions.py
+
+build:
+    cargo build --release --workspace
+
+# Pictures of every page, headless. Needs xvfb-run, dbus-run-session and gdbus.
+screenshots out="target/screenshots":
+    cargo build --features tuna-system-helper/mock -p tuna-system-helper -p tuna-system
+    scripts/screenshots.sh {{out}}
+
+# Run the app against the scripted test helper, with a window.
+demo:
+    cargo build --features tuna-system-helper/mock -p tuna-system-helper -p tuna-system
+    XDG_DATA_DIRS="$PWD/data/icons:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" TUNA_SYSTEM_ROOT="$PWD/tests/fixtures/root-bonito" \
+        dbus-run-session -- bash -c 'target/debug/tuna-system-mock-helper & sleep 1; TUNA_SYSTEM_BUS=session target/debug/tuna-system'

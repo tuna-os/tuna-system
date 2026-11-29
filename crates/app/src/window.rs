@@ -1,0 +1,886 @@
+//! The window: a sidebar with three pages, and what each page shows.
+//!
+//! The words come from `tuna_system_core::text`. This file decides layout and
+//! which button does what, nothing else.
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::glib;
+
+use tuna_system_core::facts::{self, SecureBoot, Tpm};
+use tuna_system_core::sysinfo::SystemInfo;
+use tuna_system_core::text::{self, Failure};
+use tuna_system_core::{BootcHost, GoBack, OsRelease, SystemState, UpdateState};
+
+use crate::backend::{self, Call, CallError};
+
+pub const APP_ID: &str = "org.tunaos.System";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Overview,
+    Updates,
+    GoBack,
+}
+
+impl Page {
+    pub const ALL: [Page; 3] = [Page::Overview, Page::Updates, Page::GoBack];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Page::Overview => "overview",
+            Page::Updates => "updates",
+            Page::GoBack => "go-back",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Page::Overview => "Overview",
+            Page::Updates => "Updates",
+            Page::GoBack => "Go back",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Page::Overview => "computer-symbolic",
+            Page::Updates => "software-update-available-symbolic",
+            Page::GoBack => "edit-undo-symbolic",
+        }
+    }
+}
+
+/// What the app is doing for the user right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Busy {
+    Loading,
+    Checking,
+    Installing,
+    GoingBack,
+}
+
+#[derive(Default)]
+struct Model {
+    /// `None` until the first answer arrives.
+    state: Option<SystemState>,
+    /// A check in this session found nothing newer.
+    checked: bool,
+    busy: Option<Busy>,
+    failure: Option<(Failure, String)>,
+}
+
+struct Facts {
+    os: OsRelease,
+    kernel: Option<String>,
+    desktop: Option<String>,
+    secure_boot: SecureBoot,
+    tpm: Tpm,
+}
+
+impl Facts {
+    fn read() -> Self {
+        // `TUNA_SYSTEM_ROOT` points the readers at a fake tree, for screenshots.
+        let root = std::env::var_os("TUNA_SYSTEM_ROOT").map(std::path::PathBuf::from);
+        let root = root.as_deref().unwrap_or(Path::new("/"));
+        Facts {
+            os: OsRelease::read_host(root),
+            kernel: facts::kernel(root),
+            desktop: std::env::var("XDG_CURRENT_DESKTOP")
+                .ok()
+                .filter(|d| !d.is_empty()),
+            secure_boot: facts::secure_boot(root),
+            tpm: facts::tpm(root),
+        }
+    }
+}
+
+/// The window and everything that it holds.
+pub struct Controller {
+    pub window: adw::ApplicationWindow,
+    toasts: adw::ToastOverlay,
+    stack: gtk::Stack,
+    sidebar: gtk::ListBox,
+    content_title: adw::WindowTitle,
+    split: adw::NavigationSplitView,
+    content_page: adw::NavigationPage,
+    overview: OverviewPage,
+    updates: UpdatesPage,
+    go_back: GoBackPage,
+    model: RefCell<Model>,
+    facts: Facts,
+}
+
+struct OverviewPage {
+    root: gtk::ScrolledWindow,
+    headline: adw::ActionRow,
+    headline_icon: gtk::Image,
+    name: adw::ActionRow,
+    version: adw::ActionRow,
+    built: adw::ActionRow,
+    source: adw::ActionRow,
+    fingerprint: adw::ActionRow,
+    copy_fingerprint: gtk::Button,
+    copy_info: gtk::Button,
+}
+
+struct UpdatesPage {
+    root: adw::ToolbarView,
+    banner: adw::Banner,
+    status: adw::StatusPage,
+    spinner: gtk::Spinner,
+    primary: gtk::Button,
+    secondary: gtk::Button,
+}
+
+struct GoBackPage {
+    root: adw::ToolbarView,
+    status: adw::StatusPage,
+    primary: gtk::Button,
+    secondary: gtk::Button,
+}
+
+fn action_row(title: &str) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title(title)
+        .subtitle_selectable(true)
+        .build();
+    row.add_css_class("property");
+    row
+}
+
+fn pill(label: &str, suggested: bool) -> gtk::Button {
+    let b = gtk::Button::builder()
+        .label(label)
+        .halign(gtk::Align::Center)
+        .build();
+    b.add_css_class("pill");
+    if suggested {
+        b.add_css_class("suggested-action");
+    }
+    b
+}
+
+fn flat() -> gtk::Button {
+    let b = gtk::Button::builder().halign(gtk::Align::Center).build();
+    b.add_css_class("flat");
+    b
+}
+
+fn clamp(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    let clamp = adw::Clamp::builder()
+        .maximum_size(640)
+        .margin_top(24)
+        .margin_bottom(24)
+        .margin_start(12)
+        .margin_end(12)
+        .child(child)
+        .build();
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .child(&clamp)
+        .build()
+}
+
+impl OverviewPage {
+    fn new() -> Self {
+        let headline_icon = gtk::Image::from_icon_name("content-loading-symbolic");
+        headline_icon.set_pixel_size(32);
+        let headline = adw::ActionRow::builder().build();
+        headline.add_prefix(&headline_icon);
+        let status_group = adw::PreferencesGroup::new();
+        status_group.add(&headline);
+
+        let name = action_row("System");
+        let version = action_row("Version");
+        let built = action_row("Built on");
+        let source = action_row("Image");
+        let fingerprint = action_row("Image fingerprint");
+        let copy_fingerprint = gtk::Button::builder()
+            .icon_name("edit-copy-symbolic")
+            .valign(gtk::Align::Center)
+            .tooltip_text("Copy the whole fingerprint")
+            .build();
+        copy_fingerprint.add_css_class("flat");
+        fingerprint.add_suffix(&copy_fingerprint);
+        let system_group = adw::PreferencesGroup::builder()
+            .title("Your system")
+            .build();
+        for row in [&name, &version, &built, &source, &fingerprint] {
+            system_group.add(row);
+        }
+
+        let copy_info = pill("Copy system information", false);
+        copy_info.set_halign(gtk::Align::Start);
+        copy_info.set_tooltip_text(Some(
+            "Copies facts about your system that you can paste into a request for help. It holds no names or passwords.",
+        ));
+
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 24);
+        column.append(&status_group);
+        column.append(&system_group);
+        column.append(&copy_info);
+        OverviewPage {
+            root: clamp(&column),
+            headline,
+            headline_icon,
+            name,
+            version,
+            built,
+            source,
+            fingerprint,
+            copy_fingerprint,
+            copy_info,
+        }
+    }
+}
+
+impl UpdatesPage {
+    fn new() -> Self {
+        let spinner = gtk::Spinner::builder()
+            .width_request(48)
+            .height_request(48)
+            .halign(gtk::Align::Center)
+            .visible(false)
+            .build();
+        let primary = pill("Check for updates", true);
+        let secondary = flat();
+        let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        buttons.append(&spinner);
+        buttons.append(&primary);
+        buttons.append(&secondary);
+        let status = adw::StatusPage::builder()
+            .vexpand(true)
+            .child(&buttons)
+            .build();
+        let banner = adw::Banner::builder().button_label("Details").build();
+        let root = adw::ToolbarView::new();
+        root.add_top_bar(&banner);
+        root.set_content(Some(&status));
+        UpdatesPage {
+            root,
+            banner,
+            status,
+            spinner,
+            primary,
+            secondary,
+        }
+    }
+}
+
+impl GoBackPage {
+    fn new() -> Self {
+        let primary = pill("Go back", false);
+        let secondary = flat();
+        let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        buttons.append(&primary);
+        buttons.append(&secondary);
+        let status = adw::StatusPage::builder()
+            .vexpand(true)
+            .child(&buttons)
+            .build();
+        let root = adw::ToolbarView::new();
+        root.set_content(Some(&status));
+        GoBackPage {
+            root,
+            status,
+            primary,
+            secondary,
+        }
+    }
+}
+
+impl Controller {
+    pub fn new(app: &adw::Application) -> Rc<Self> {
+        let overview = OverviewPage::new();
+        let updates = UpdatesPage::new();
+        let go_back = GoBackPage::new();
+
+        let stack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .build();
+        stack.add_named(&overview.root, Some(Page::Overview.id()));
+        stack.add_named(&updates.root, Some(Page::Updates.id()));
+        stack.add_named(&go_back.root, Some(Page::GoBack.id()));
+
+        // Sidebar
+        let sidebar = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::Single)
+            .build();
+        sidebar.add_css_class("navigation-sidebar");
+        for page in Page::ALL {
+            let row = adw::ActionRow::builder().title(page.title()).build();
+            row.add_prefix(&gtk::Image::from_icon_name(page.icon()));
+            row.set_widget_name(page.id());
+            sidebar.append(&row);
+        }
+        let menu_button = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .menu_model(&gio_menu())
+            .tooltip_text("Main menu")
+            .build();
+        let sidebar_header = adw::HeaderBar::new();
+        sidebar_header.pack_end(&menu_button);
+        let sidebar_view = adw::ToolbarView::new();
+        sidebar_view.add_top_bar(&sidebar_header);
+        sidebar_view.set_content(Some(&sidebar));
+        let sidebar_page = adw::NavigationPage::new(&sidebar_view, "System");
+
+        // Content
+        let content_title = adw::WindowTitle::new(Page::Overview.title(), "");
+        let content_header = adw::HeaderBar::new();
+        content_header.set_title_widget(Some(&content_title));
+        let content_view = adw::ToolbarView::new();
+        content_view.add_top_bar(&content_header);
+        content_view.set_content(Some(&stack));
+        let content_page = adw::NavigationPage::new(&content_view, Page::Overview.title());
+
+        let split = adw::NavigationSplitView::new();
+        split.set_sidebar(Some(&sidebar_page));
+        split.set_content(Some(&content_page));
+        split.set_min_sidebar_width(200.0);
+        split.set_max_sidebar_width(260.0);
+
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&split));
+        let window = adw::ApplicationWindow::builder()
+            .application(app)
+            .title("TunaOS System")
+            .width_request(360)
+            .height_request(400)
+            .default_width(900)
+            .default_height(640)
+            .content(&toasts)
+            .build();
+        let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            560.0,
+            adw::LengthUnit::Sp,
+        ));
+        breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
+        window.add_breakpoint(breakpoint);
+
+        let this = Rc::new(Controller {
+            window,
+            toasts,
+            stack,
+            sidebar,
+            content_title,
+            split,
+            content_page,
+            overview,
+            updates,
+            go_back,
+            model: RefCell::new(Model::default()),
+            facts: Facts::read(),
+        });
+        this.connect();
+        this.show_page(Page::Overview);
+        this.render();
+        this
+    }
+
+    fn connect(self: &Rc<Self>) {
+        let me = self.clone();
+        self.sidebar.connect_row_selected(move |_, row| {
+            if let Some(row) = row {
+                let page = Page::ALL
+                    .into_iter()
+                    .find(|p| p.id() == row.widget_name())
+                    .unwrap_or(Page::Overview);
+                me.select(page);
+            }
+        });
+
+        let me = self.clone();
+        self.overview
+            .copy_info
+            .connect_clicked(move |_| me.copy_system_info());
+
+        let me = self.clone();
+        self.overview
+            .copy_fingerprint
+            .connect_clicked(move |_| me.copy_fingerprint());
+
+        let me = self.clone();
+        self.updates
+            .primary
+            .connect_clicked(move |_| me.on_update_primary());
+        let me = self.clone();
+        self.updates.secondary.connect_clicked(move |_| me.check());
+        let me = self.clone();
+        self.updates
+            .banner
+            .connect_button_clicked(move |_| me.show_details());
+
+        let me = self.clone();
+        self.go_back
+            .primary
+            .connect_clicked(move |_| me.on_go_back_primary());
+        let me = self.clone();
+        self.go_back
+            .secondary
+            .connect_clicked(move |_| me.on_go_back_secondary());
+
+        let action = gtk::gio::SimpleAction::new("copy-info", None);
+        let me = self.clone();
+        action.connect_activate(move |_, _| me.copy_system_info());
+        self.window.add_action(&action);
+        let action = gtk::gio::SimpleAction::new("about", None);
+        let me = self.clone();
+        action.connect_activate(move |_, _| me.about());
+        self.window.add_action(&action);
+    }
+
+    /// Shows a page and keeps the sidebar in step.
+    pub fn show_page(&self, page: Page) {
+        let index = Page::ALL.iter().position(|p| *p == page).unwrap_or(0) as i32;
+        if let Some(row) = self.sidebar.row_at_index(index)
+            && !row.is_selected()
+        {
+            self.sidebar.select_row(Some(&row));
+        }
+        self.select(page);
+    }
+
+    fn select(&self, page: Page) {
+        self.stack.set_visible_child_name(page.id());
+        self.content_title.set_title(page.title());
+        self.content_page.set_title(page.title());
+        self.split.set_show_content(true);
+    }
+
+    // ---- actions ------------------------------------------------------
+
+    /// First look: show the state at once, then ask the image source.
+    pub fn start(self: &Rc<Self>) {
+        let me = self.clone();
+        glib::spawn_future_local(async move {
+            me.run(Busy::Loading, Call::GetStatus).await;
+            let managed = matches!(me.model.borrow().state, Some(SystemState::Managed(_)));
+            if managed && me.model.borrow().failure.is_none() {
+                me.run(Busy::Checking, Call::CheckForUpdate).await;
+            }
+        });
+    }
+
+    pub fn check(self: &Rc<Self>) {
+        let me = self.clone();
+        glib::spawn_future_local(async move {
+            me.run(Busy::Checking, Call::CheckForUpdate).await;
+        });
+    }
+
+    fn install(self: &Rc<Self>) {
+        let me = self.clone();
+        glib::spawn_future_local(async move {
+            me.run(Busy::Installing, Call::InstallUpdate).await;
+        });
+    }
+
+    fn do_go_back(self: &Rc<Self>) {
+        let me = self.clone();
+        glib::spawn_future_local(async move {
+            me.run(Busy::GoingBack, Call::GoBack).await;
+            if me.model.borrow().failure.is_none() {
+                let t = text::go_back_done();
+                me.toasts.add_toast(adw::Toast::new(&t.title));
+            }
+        });
+    }
+
+    /// Makes one helper call and shows the result. Used by every button.
+    async fn run(self: &Rc<Self>, busy: Busy, call: Call) {
+        if self.model.borrow().busy.is_some() {
+            return;
+        }
+        {
+            let mut m = self.model.borrow_mut();
+            m.busy = Some(busy);
+            m.failure = None;
+        }
+        self.render();
+        let result = backend::call(call).await.and_then(|text| {
+            BootcHost::parse(&text).map_err(|e| CallError {
+                failure: Failure::Check,
+                detail: e.to_string(),
+                not_image: false,
+            })
+        });
+        {
+            let mut m = self.model.borrow_mut();
+            m.busy = None;
+            match result {
+                Ok(host) => {
+                    m.state = Some(SystemState::from_host(&host));
+                    if matches!(call, Call::CheckForUpdate | Call::InstallUpdate) {
+                        m.checked = true;
+                    }
+                }
+                Err(e) if e.not_image => m.state = Some(SystemState::NotImage),
+                Err(e) => m.failure = Some((e.failure, e.detail)),
+            }
+        }
+        self.render();
+    }
+
+    fn on_update_primary(self: &Rc<Self>) {
+        let state = self.model.borrow().state.clone();
+        match state {
+            Some(SystemState::Managed(m)) => match m.update {
+                UpdateState::Ready(_) => self.confirm_restart(),
+                UpdateState::Available(_) => self.install(),
+                UpdateState::NoneKnown => self.check(),
+            },
+            _ => self.check(),
+        }
+    }
+
+    fn on_go_back_primary(self: &Rc<Self>) {
+        let state = self.model.borrow().state.clone();
+        if let Some(SystemState::Managed(m)) = state {
+            match m.previous {
+                GoBack::Available(v) => self.confirm_go_back(v),
+                GoBack::Queued(_) => self.confirm_restart(),
+                GoBack::Unavailable => {}
+            }
+        }
+    }
+
+    /// "Undo" while going back is queued: asking again flips it back.
+    fn on_go_back_secondary(self: &Rc<Self>) {
+        let queued = matches!(
+            &self.model.borrow().state,
+            Some(SystemState::Managed(m)) if matches!(m.previous, GoBack::Queued(_))
+        );
+        if queued {
+            self.do_go_back();
+        }
+    }
+
+    fn confirm_go_back(self: &Rc<Self>, previous: tuna_system_core::Version) {
+        let m = text::go_back_confirm(&previous);
+        let dialog = adw::AlertDialog::new(Some(&m.title), Some(&m.body));
+        dialog.add_responses(&[("cancel", "Cancel"), ("go-back", "Go back")]);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        let me = self.clone();
+        dialog.choose(
+            Some(&self.window),
+            gtk::gio::Cancellable::NONE,
+            move |response| {
+                if response == "go-back" {
+                    me.do_go_back();
+                }
+            },
+        );
+    }
+
+    fn confirm_restart(self: &Rc<Self>) {
+        let dialog = adw::AlertDialog::new(
+            Some("Restart now?"),
+            Some(
+                "Save your work and close your documents first. Your computer restarts and finishes the change.",
+            ),
+        );
+        dialog.add_responses(&[("later", "Not now"), ("restart", "Restart")]);
+        dialog.set_response_appearance("restart", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("later"));
+        dialog.set_close_response("later");
+        let me = self.clone();
+        dialog.choose(
+            Some(&self.window),
+            gtk::gio::Cancellable::NONE,
+            move |response| {
+                if response == "restart" {
+                    let me = me.clone();
+                    glib::spawn_future_local(async move {
+                        if let Err(detail) = backend::restart().await {
+                            me.model.borrow_mut().failure = Some((Failure::NotAllowed, detail));
+                            me.render();
+                        }
+                    });
+                }
+            },
+        );
+    }
+
+    fn show_details(&self) {
+        let Some((failure, detail)) = self.model.borrow().failure.clone() else {
+            return;
+        };
+        let m = text::failure(failure);
+        let dialog = adw::AlertDialog::new(Some(&m.title), Some(&detail));
+        dialog.add_responses(&[("close", "Close"), ("copy", "Copy")]);
+        dialog.set_close_response("close");
+        let clipboard = self.window.clipboard();
+        dialog.choose(
+            Some(&self.window),
+            gtk::gio::Cancellable::NONE,
+            move |response| {
+                if response == "copy" {
+                    clipboard.set_text(&detail);
+                }
+            },
+        );
+    }
+
+    fn system_info_text(&self) -> String {
+        let m = self.model.borrow();
+        let state = m.state.clone().unwrap_or(SystemState::NotImage);
+        SystemInfo {
+            app_version: env!("CARGO_PKG_VERSION"),
+            os: &self.facts.os,
+            state: &state,
+            kernel: self.facts.kernel.as_deref(),
+            desktop: self.facts.desktop.as_deref(),
+            secure_boot: self.facts.secure_boot,
+            tpm: self.facts.tpm,
+        }
+        .to_text()
+    }
+
+    fn copy_system_info(&self) {
+        self.window.clipboard().set_text(&self.system_info_text());
+        self.toasts.add_toast(adw::Toast::new(
+            "Copied. Paste it into your request for help.",
+        ));
+    }
+
+    fn copy_fingerprint(&self) {
+        let digest = match &self.model.borrow().state {
+            Some(SystemState::Managed(m)) => m.running.digest.clone(),
+            _ => return,
+        };
+        self.window.clipboard().set_text(&digest);
+        self.toasts
+            .add_toast(adw::Toast::new("Copied the fingerprint."));
+    }
+
+    fn about(&self) {
+        let dialog = adw::AboutDialog::builder()
+            .application_name("TunaOS System")
+            .application_icon(APP_ID)
+            .version(env!("CARGO_PKG_VERSION"))
+            .developer_name("The TunaOS team")
+            .license_type(gtk::License::Apache20)
+            .website("https://github.com/tuna-os/tuna-system")
+            .build();
+        dialog.present(Some(&self.window));
+    }
+
+    // ---- drawing --------------------------------------------------------
+
+    /// Draws every page from the model.
+    pub fn render(&self) {
+        let m = self.model.borrow();
+        self.render_overview(&m);
+        self.render_updates(&m);
+        self.render_go_back(&m);
+    }
+
+    fn render_overview(&self, m: &Model) {
+        let p = &self.overview;
+        let os_name = self.facts.os.display_name().unwrap_or("This computer");
+        let (icon, title, body) = match (&m.state, m.busy) {
+            (None, _) => (
+                "content-loading-symbolic",
+                "Looking at your system…".to_string(),
+                String::new(),
+            ),
+            (Some(_), Some(Busy::Checking)) => (
+                "content-loading-symbolic",
+                "Checking for updates…".to_string(),
+                String::new(),
+            ),
+            (Some(state), _) => {
+                let msg = text::update_headline(state, m.checked);
+                let icon = match state {
+                    SystemState::Managed(mg) => match mg.update {
+                        UpdateState::Ready(_) => "software-update-urgent-symbolic",
+                        UpdateState::Available(_) => "software-update-available-symbolic",
+                        UpdateState::NoneKnown if m.checked => "emblem-ok-symbolic",
+                        UpdateState::NoneKnown => "software-update-available-symbolic",
+                    },
+                    _ => "dialog-information-symbolic",
+                };
+                (icon, msg.title, msg.body)
+            }
+        };
+        p.headline_icon.set_icon_name(Some(icon));
+        p.headline.set_title(&title);
+        p.headline.set_subtitle(&body);
+
+        p.name.set_subtitle(&glib::markup_escape_text(os_name));
+        let mut version = self.facts.os.display_version().map(str::to_owned);
+        let mut built = None;
+        let mut source = None;
+        let mut fingerprint = None;
+        if let Some(SystemState::Managed(mg)) = &m.state {
+            if let Some(v) = &mg.running.version {
+                version = Some(v.clone());
+            }
+            built = mg.running.built.as_ref().map(text::plain_date);
+            source = mg.running.reference.clone();
+            if !mg.running.digest.is_empty() {
+                fingerprint = Some(format!("sha256:{}…", mg.running.short_digest()));
+            }
+        }
+        let set = |row: &adw::ActionRow, value: Option<String>| {
+            row.set_visible(value.is_some());
+            if let Some(v) = value {
+                row.set_subtitle(&glib::markup_escape_text(&v));
+            }
+        };
+        set(&p.version, version);
+        set(&p.built, built);
+        set(&p.source, source);
+        set(&p.fingerprint, fingerprint);
+        p.copy_info.set_sensitive(m.state.is_some());
+    }
+
+    fn render_updates(&self, m: &Model) {
+        let p = &self.updates;
+        match &m.failure {
+            Some((failure, _)) => {
+                p.banner.set_title(&text::failure(*failure).body);
+                p.banner.set_revealed(true);
+            }
+            None => p.banner.set_revealed(false),
+        }
+
+        let working = match m.busy {
+            Some(Busy::Checking) => Some("Checking for updates…"),
+            Some(Busy::Installing) => Some("Installing the update…"),
+            Some(Busy::GoingBack) => Some("Getting ready to go back…"),
+            _ => None,
+        };
+        if let Some(title) = working {
+            p.spinner.set_visible(true);
+            p.spinner.start();
+            p.status.set_icon_name(None);
+            p.status.set_title(title);
+            p.status
+                .set_description(Some("This can take a few minutes. You can keep working."));
+            p.primary.set_visible(false);
+            p.secondary.set_visible(false);
+            return;
+        }
+        p.spinner.stop();
+        p.spinner.set_visible(false);
+
+        let Some(state) = &m.state else {
+            p.status.set_icon_name(Some("content-loading-symbolic"));
+            p.status.set_title("Looking at your system…");
+            p.status.set_description(None);
+            p.primary.set_visible(false);
+            p.secondary.set_visible(false);
+            return;
+        };
+        let msg = text::update_headline(state, m.checked);
+        p.status.set_title(&msg.title);
+        p.status.set_description(Some(&msg.body));
+        p.secondary.set_visible(false);
+        p.primary.set_visible(true);
+        match state {
+            SystemState::Managed(mg) => match &mg.update {
+                UpdateState::Ready(_) => {
+                    p.status
+                        .set_icon_name(Some("software-update-urgent-symbolic"));
+                    p.primary.set_label("Restart now…");
+                }
+                UpdateState::Available(_) => {
+                    p.status
+                        .set_icon_name(Some("software-update-available-symbolic"));
+                    p.primary.set_label("Download and install");
+                    p.secondary.set_label("Check again");
+                    p.secondary.set_visible(true);
+                }
+                UpdateState::NoneKnown => {
+                    p.status.set_icon_name(Some(if m.checked {
+                        "emblem-ok-symbolic"
+                    } else {
+                        "software-update-available-symbolic"
+                    }));
+                    p.primary.set_label(if m.checked {
+                        "Check again"
+                    } else {
+                        "Check for updates"
+                    });
+                }
+            },
+            _ => {
+                p.status.set_icon_name(Some("dialog-information-symbolic"));
+                p.primary.set_visible(false);
+            }
+        }
+    }
+
+    fn render_go_back(&self, m: &Model) {
+        let p = &self.go_back;
+        let Some(state) = &m.state else {
+            p.status.set_icon_name(Some("content-loading-symbolic"));
+            p.status.set_title("Looking at your system…");
+            p.status.set_description(None);
+            p.primary.set_visible(false);
+            p.secondary.set_visible(false);
+            return;
+        };
+        let msg = text::go_back_message(state);
+        p.status.set_title(&msg.title);
+        p.status.set_description(Some(&msg.body));
+        p.status.set_icon_name(Some("edit-undo-symbolic"));
+        p.primary.set_visible(false);
+        p.secondary.set_visible(false);
+        if let SystemState::Managed(mg) = state {
+            match &mg.previous {
+                GoBack::Available(v) => {
+                    p.primary
+                        .set_label(&format!("Go back to {}…", text::version_label(v)));
+                    p.primary.remove_css_class("suggested-action");
+                    p.primary.set_visible(true);
+                }
+                GoBack::Queued(_) => {
+                    p.primary.set_label("Restart now…");
+                    p.primary.add_css_class("suggested-action");
+                    p.primary.set_visible(true);
+                    p.secondary.set_label("Undo");
+                    p.secondary.set_visible(true);
+                }
+                GoBack::Unavailable => {}
+            }
+        }
+        let idle = m.busy.is_none();
+        p.primary.set_sensitive(idle);
+        p.secondary.set_sensitive(idle);
+    }
+
+    // ---- support for screenshots and tests -----------------------------
+
+    pub fn is_busy(&self) -> bool {
+        self.model.borrow().busy.is_some()
+    }
+
+    pub fn has_state(&self) -> bool {
+        self.model.borrow().state.is_some()
+    }
+
+    pub fn update_button(&self) -> gtk::Button {
+        self.updates.primary.clone()
+    }
+
+    pub fn go_back_button(&self) -> gtk::Button {
+        self.go_back.primary.clone()
+    }
+}
+
+fn gio_menu() -> gtk::gio::Menu {
+    let menu = gtk::gio::Menu::new();
+    menu.append(Some("Copy system information"), Some("win.copy-info"));
+    menu.append(Some("About TunaOS System"), Some("win.about"));
+    menu
+}

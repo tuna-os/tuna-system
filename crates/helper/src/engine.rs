@@ -1,0 +1,406 @@
+//! What the helper does for one call, with no D-Bus in sight.
+//!
+//! Order of every call: ask polkit, take the one work slot, run bootc with
+//! fixed arguments, check that the answer is a bootc status document.
+
+use std::sync::Mutex;
+
+use tuna_system_core::bootc::BootcHost;
+use tuna_system_core::dbus::action;
+
+use crate::authority::{Authority, Denied};
+use crate::bootc::{Bootc, Output};
+
+/// The four things a caller can ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    /// Show the state.
+    Read,
+    /// Ask the image source whether a newer version exists.
+    Check,
+    /// Download the newer version. It starts at the next restart.
+    Install,
+    /// Start the previous version at the next restart.
+    GoBack,
+}
+
+impl Operation {
+    /// The polkit action that guards it.
+    pub fn action(self) -> &'static str {
+        match self {
+            Operation::Read => action::READ,
+            Operation::Check => action::CHECK,
+            Operation::Install => action::UPDATE,
+            Operation::GoBack => action::GO_BACK,
+        }
+    }
+
+    /// The value of the `Operation` property while it runs.
+    pub fn name(self) -> &'static str {
+        match self {
+            Operation::Read => "read",
+            Operation::Check => "check",
+            Operation::Install => "install",
+            Operation::GoBack => "go-back",
+        }
+    }
+
+    /// The bootc call that does the work, before the final status read.
+    /// Fixed text: nothing from the caller reaches it.
+    fn work(self) -> Option<&'static [&'static str]> {
+        match self {
+            Operation::Read => None,
+            Operation::Check => Some(&["upgrade", "--check"]),
+            Operation::Install => Some(&["upgrade", "--quiet"]),
+            Operation::GoBack => Some(&["rollback"]),
+        }
+    }
+}
+
+/// Why a call failed. Each maps to one D-Bus error name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error("not allowed: {0}")]
+    NotAllowed(String),
+    #[error("another operation is running")]
+    Busy,
+    #[error("bootc is not installed")]
+    NotImage,
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// Told when the running operation changes.
+#[async_trait::async_trait]
+pub trait Notifier: Send + Sync {
+    async fn changed(&self, current: Option<Operation>);
+}
+
+#[async_trait::async_trait]
+impl Notifier for () {
+    async fn changed(&self, _current: Option<Operation>) {}
+}
+
+const STATUS: &[&str] = &["status", "--format=json", "--format-version=1"];
+
+pub struct Engine {
+    authority: Box<dyn Authority>,
+    bootc: Box<dyn Bootc>,
+    current: Mutex<Option<Operation>>,
+}
+
+impl Engine {
+    pub fn new(authority: Box<dyn Authority>, bootc: Box<dyn Bootc>) -> Self {
+        Engine {
+            authority,
+            bootc,
+            current: Mutex::new(None),
+        }
+    }
+
+    /// The operation that runs now, if any.
+    pub fn current(&self) -> Option<Operation> {
+        *self.current.lock().unwrap()
+    }
+
+    /// Does one call. `notify` hears of it after the work slot is taken and
+    /// after it is freed, so the service can announce the running operation.
+    pub async fn run(
+        &self,
+        sender: &str,
+        op: Operation,
+        notify: &dyn Notifier,
+    ) -> Result<String, Error> {
+        // Ask first, without holding the slot: a password dialog can wait long.
+        self.authority
+            .check(sender, op.action())
+            .await
+            .map_err(|d| match d {
+                Denied::NotAuthorized => Error::NotAllowed("not authorized".into()),
+                Denied::Unreachable(why) => Error::NotAllowed(why),
+            })?;
+        {
+            let mut slot = self.current.lock().unwrap();
+            if slot.is_some() {
+                return Err(Error::Busy);
+            }
+            *slot = Some(op);
+        }
+        notify.changed(Some(op)).await;
+        let result = self.work(op).await;
+        *self.current.lock().unwrap() = None;
+        notify.changed(None).await;
+        result
+    }
+
+    async fn work(&self, op: Operation) -> Result<String, Error> {
+        if let Some(args) = op.work() {
+            let out = self.exec(args).await?;
+            if !out.success {
+                return Err(Error::Failed(tail(&out)));
+            }
+        }
+        let out = self.exec(STATUS).await?;
+        if !out.success {
+            return Err(Error::Failed(tail(&out)));
+        }
+        BootcHost::parse(&out.stdout)
+            .map_err(|e| Error::Failed(format!("unexpected answer from the system: {e}")))?;
+        Ok(out.stdout)
+    }
+
+    async fn exec(&self, args: &[&str]) -> Result<Output, Error> {
+        self.bootc.run(args).await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Error::NotImage
+            } else {
+                Error::Failed(e.to_string())
+            }
+        })
+    }
+}
+
+/// The end of the error text, short enough for a dialog.
+fn tail(out: &Output) -> String {
+    let text = if out.stderr.trim().is_empty() {
+        &out.stdout
+    } else {
+        &out.stderr
+    };
+    let text = text.trim();
+    let start = text.len().saturating_sub(1500);
+    let start = (start..=text.len())
+        .find(|i| text.is_char_boundary(*i))
+        .unwrap_or(text.len());
+    text[start..].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    struct Fixed(Result<(), Denied>);
+    #[async_trait]
+    impl Authority for Fixed {
+        async fn check(&self, _sender: &str, _action: &str) -> Result<(), Denied> {
+            self.0.clone()
+        }
+    }
+
+    /// Records the arguments and answers from a script.
+    struct Script {
+        calls: Arc<StdMutex<Vec<Vec<String>>>>,
+        fail_on: Option<&'static str>,
+        missing: bool,
+        status: String,
+        gate: Option<Arc<tokio::sync::Notify>>,
+    }
+    #[async_trait]
+    impl Bootc for Script {
+        async fn run(&self, args: &[&str]) -> std::io::Result<Output> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|s| s.to_string()).collect());
+            if self.missing {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            if let Some(g) = &self.gate {
+                g.notified().await;
+            }
+            if self.fail_on == Some(args[0]) {
+                return Ok(Output {
+                    success: false,
+                    stdout: String::new(),
+                    stderr: "Error: registry unreachable\n".into(),
+                });
+            }
+            Ok(Output {
+                success: true,
+                stdout: if args[0] == "status" {
+                    self.status.clone()
+                } else {
+                    String::new()
+                },
+                stderr: String::new(),
+            })
+        }
+    }
+
+    fn status_text() -> String {
+        std::fs::read_to_string(format!(
+            "{}/../../tests/fixtures/bootc/up-to-date.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    fn script() -> (Script, Arc<StdMutex<Vec<Vec<String>>>>) {
+        let calls = Arc::new(StdMutex::new(Vec::new()));
+        (
+            Script {
+                calls: calls.clone(),
+                fail_on: None,
+                missing: false,
+                status: status_text(),
+                gate: None,
+            },
+            calls,
+        )
+    }
+
+    fn engine(auth: Result<(), Denied>, s: Script) -> Engine {
+        Engine::new(Box::new(Fixed(auth)), Box::new(s))
+    }
+
+    fn args(calls: &Arc<StdMutex<Vec<Vec<String>>>>) -> Vec<String> {
+        calls.lock().unwrap().iter().map(|c| c.join(" ")).collect()
+    }
+
+    #[tokio::test]
+    async fn each_operation_runs_fixed_arguments_then_reads_status() {
+        for (op, first) in [
+            (Operation::Read, None),
+            (Operation::Check, Some("upgrade --check")),
+            (Operation::Install, Some("upgrade --quiet")),
+            (Operation::GoBack, Some("rollback")),
+        ] {
+            let (s, calls) = script();
+            let e = engine(Ok(()), s);
+            let text = e.run(":1.5", op, &()).await.unwrap();
+            assert!(text.contains("org.containers.bootc/v1"));
+            let mut want: Vec<String> = first.iter().map(|s| s.to_string()).collect();
+            want.push("status --format=json --format-version=1".into());
+            assert_eq!(args(&calls), want, "{op:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_denied_call_never_reaches_bootc() {
+        let (s, calls) = script();
+        let e = engine(Err(Denied::NotAuthorized), s);
+        let err = e.run(":1.5", Operation::GoBack, &()).await.unwrap_err();
+        assert!(matches!(err, Error::NotAllowed(_)));
+        assert!(args(&calls).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_polkit_refuses() {
+        let (s, calls) = script();
+        let e = engine(Err(Denied::Unreachable("no bus".into())), s);
+        assert!(matches!(
+            e.run(":1.5", Operation::Read, &()).await,
+            Err(Error::NotAllowed(_))
+        ));
+        assert!(args(&calls).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_action_matches_the_operation() {
+        struct Spy(Arc<StdMutex<Vec<String>>>);
+        #[async_trait]
+        impl Authority for Spy {
+            async fn check(&self, _s: &str, action: &str) -> Result<(), Denied> {
+                self.0.lock().unwrap().push(action.to_string());
+                Ok(())
+            }
+        }
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let (s, _) = script();
+        let e = Engine::new(Box::new(Spy(seen.clone())), Box::new(s));
+        for op in [
+            Operation::Read,
+            Operation::Check,
+            Operation::Install,
+            Operation::GoBack,
+        ] {
+            e.run(":1.5", op, &()).await.unwrap();
+        }
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                "org.tunaos.System1.read",
+                "org.tunaos.System1.check-for-update",
+                "org.tunaos.System1.install-update",
+                "org.tunaos.System1.go-back"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_command_returns_its_message() {
+        let (mut s, _) = script();
+        s.fail_on = Some("upgrade");
+        let e = engine(Ok(()), s);
+        match e.run(":1.5", Operation::Check, &()).await {
+            Err(Error::Failed(msg)) => assert!(msg.contains("registry unreachable")),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(e.current(), None, "the slot is free again");
+    }
+
+    #[tokio::test]
+    async fn no_bootc_means_not_an_image_system() {
+        let (mut s, _) = script();
+        s.missing = true;
+        let e = engine(Ok(()), s);
+        assert_eq!(
+            e.run(":1.5", Operation::Read, &()).await,
+            Err(Error::NotImage)
+        );
+    }
+
+    #[tokio::test]
+    async fn garbage_from_bootc_is_an_error() {
+        let (mut s, _) = script();
+        s.status = "not json".into();
+        let e = engine(Ok(()), s);
+        assert!(matches!(
+            e.run(":1.5", Operation::Read, &()).await,
+            Err(Error::Failed(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn one_operation_at_a_time() {
+        let (mut s, _) = script();
+        let gate = Arc::new(tokio::sync::Notify::new());
+        s.gate = Some(gate.clone());
+        let e = Arc::new(engine(Ok(()), s));
+        let first = {
+            let e = e.clone();
+            tokio::spawn(async move { e.run(":1.5", Operation::Install, &()).await })
+        };
+        // Wait until the first call holds the slot.
+        while e.current().is_none() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(e.current(), Some(Operation::Install));
+        assert_eq!(
+            e.run(":1.6", Operation::GoBack, &()).await,
+            Err(Error::Busy)
+        );
+        gate.notify_waiters();
+        // Two bootc calls wait on the gate (upgrade, then status).
+        while !first.is_finished() {
+            gate.notify_waiters();
+            tokio::task::yield_now().await;
+        }
+        first.await.unwrap().unwrap();
+        assert_eq!(e.current(), None);
+    }
+
+    #[test]
+    fn long_errors_are_cut_on_a_character_boundary() {
+        let out = Output {
+            success: false,
+            stdout: String::new(),
+            stderr: "é".repeat(2000),
+        };
+        let t = tail(&out);
+        assert!(t.len() <= 1500 + 1);
+        assert!(t.chars().all(|c| c == 'é'));
+    }
+}

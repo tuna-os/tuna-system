@@ -1,0 +1,54 @@
+name: Prose
+
+# Simplified Technical English (ASD-STE100) over this repository's Markdown.
+# The linter lives in tuna-os/.github and is shared by every repo. A pull
+# request is held to the findings on the lines that it adds: any finding fails.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - '**.md'
+      - .github/workflows/ste.yml
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  new-findings:
+    name: ste / Simplified Technical English
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout the branch
+        uses: actions/checkout@v7.0.1
+        with:
+          # Full history: the linter diffs the branch against origin/<base>.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout the shared linter
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: tuna-os/.github
+          ref: d9ad7fd18176220c56fbf13a36eaf11de00c12a5
+          path: .ste-linter
+          sparse-checkout: .github/actions/ste-lint
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "26"
+
+      - name: No new findings
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          node .ste-linter/.github/actions/ste-lint/ste-lint.mjs \
+            --changed-only --base "origin/${BASE_REF}" --max 0 --annotations

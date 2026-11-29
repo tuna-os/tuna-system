@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.tunaos.System1
+Exec=/usr/libexec/tuna-system-helper
+User=root
+SystemdService=tuna-system-helper.service

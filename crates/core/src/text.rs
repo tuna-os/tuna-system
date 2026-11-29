@@ -1,0 +1,284 @@
+//! Every sentence the app shows about the system, in one place.
+//!
+//! The tone follows the TunaOS guide: short, calm, no program names. A test
+//! at the bottom fails when a sentence uses a word that only an administrator
+//! knows. The window adds only layout.
+
+use chrono::{DateTime, FixedOffset};
+
+use crate::model::{GoBack, SystemState, UpdateState, Version};
+
+/// A headline and one sentence below it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub title: String,
+    pub body: String,
+}
+
+fn msg(title: impl Into<String>, body: impl Into<String>) -> Message {
+    Message {
+        title: title.into(),
+        body: body.into(),
+    }
+}
+
+/// `29 November 2026`. The app shows a localized date instead; this one is
+/// for the text that people copy into a support request.
+pub fn plain_date(date: &DateTime<FixedOffset>) -> String {
+    date.format("%-d %B %Y").to_string()
+}
+
+/// The name of a version for a sentence: `version 44.1` or `the newest version`.
+pub fn version_label(v: &Version) -> String {
+    match &v.version {
+        Some(version) => format!("version {version}"),
+        None => match &v.built {
+            Some(built) => format!("the version from {}", plain_date(built)),
+            None => "this version".to_string(),
+        },
+    }
+}
+
+/// The headline on the Overview and Updates pages.
+///
+/// `checked` is true after a check in this session found nothing new.
+pub fn update_headline(state: &SystemState, checked: bool) -> Message {
+    match state {
+        SystemState::NotImage => msg(
+            "This app cannot update this computer",
+            "This computer was not installed from a TunaOS system image, so this app cannot update it.",
+        ),
+        SystemState::LiveSession => msg(
+            "This is a live session",
+            "Nothing is installed on this computer yet, so there is nothing to update.",
+        ),
+        SystemState::Managed(m) => match &m.update {
+            UpdateState::Ready(v) => msg(
+                "Update ready",
+                format!(
+                    "{} is installed. Restart your computer to finish.",
+                    capitalize(&version_label(v))
+                ),
+            ),
+            UpdateState::Available(v) => msg(
+                "Update available",
+                format!("{} is ready to download.", capitalize(&version_label(v))),
+            ),
+            UpdateState::NoneKnown if checked => msg("Up to date", "You have the newest version."),
+            UpdateState::NoneKnown => msg(
+                "No update found yet",
+                "Check for updates to make sure that you have the newest version.",
+            ),
+        },
+    }
+}
+
+/// The Go back page.
+pub fn go_back_message(state: &SystemState) -> Message {
+    let SystemState::Managed(m) = state else {
+        return msg(
+            "Going back is not possible here",
+            "This computer does not keep an earlier version.",
+        );
+    };
+    let waiting_update = matches!(m.update, UpdateState::Ready(_));
+    match &m.previous {
+        GoBack::Unavailable => msg(
+            "No earlier version yet",
+            "After your next update, this version stays on your computer as a safe copy. Then you can come back to it.",
+        ),
+        GoBack::Available(v) => {
+            let mut body = format!(
+                "If something is wrong after an update, your computer can start {} again. \
+                 Your files, apps and accounts stay as they are. \
+                 An automatic update can bring the newer version back later.",
+                version_label(v)
+            );
+            if waiting_update {
+                body.push_str(" The update that waits to install is dropped.");
+            }
+            msg("Go back to the previous version", body)
+        }
+        GoBack::Queued(v) => msg(
+            "Ready to go back",
+            format!(
+                "Your computer starts {} the next time that you restart. \
+                 An automatic update can bring the newer version back later.",
+                version_label(v)
+            ),
+        ),
+    }
+}
+
+/// The question in the dialog before going back.
+pub fn go_back_confirm(previous: &Version) -> Message {
+    msg(
+        format!("Go back to {}?", version_label(previous)),
+        "Your computer starts this version the next time that you restart. Your files and apps stay. \
+         System settings return to how they were in that version.",
+    )
+}
+
+/// Said after going back is set up.
+pub fn go_back_done() -> Message {
+    msg(
+        "Ready to go back",
+        "Restart your computer to finish. You can undo this until you restart.",
+    )
+}
+
+/// Said when a check or an update fails. `detail` is for the Details row only.
+pub fn failure(what: Failure) -> Message {
+    match what {
+        Failure::Check => msg(
+            "Could not check for updates",
+            "Make sure that you are online, then try again.",
+        ),
+        Failure::Update => msg(
+            "Could not install the update",
+            "Your computer is unchanged and still works. Make sure that you are online, then try again.",
+        ),
+        Failure::GoBack => msg(
+            "Could not go back",
+            "Your computer is unchanged and still works. Try again, or ask for help.",
+        ),
+        Failure::Busy => msg(
+            "Your computer is busy with an update",
+            "Wait a few minutes, then try again.",
+        ),
+        Failure::NotAllowed => msg(
+            "Permission needed",
+            "An administrator must allow this change.",
+        ),
+        Failure::NoHelper => msg(
+            "This app cannot reach the system service",
+            "Restart your computer and try again. If this stays, ask for help and copy the system information.",
+        ),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    Check,
+    Update,
+    GoBack,
+    Busy,
+    NotAllowed,
+    NoHelper,
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bootc::BootcHost;
+
+    /// Words that only an administrator knows. None may reach the screen.
+    const JARGON: &[&str] = &[
+        "bootc",
+        "ostree",
+        "deployment",
+        "rollback",
+        "staged",
+        "polkit",
+        "pkexec",
+        "sysroot",
+        "registry",
+        "container",
+        "reboot",
+        "digest",
+        "sha256",
+        "systemd",
+        "d-bus",
+        "dbus",
+    ];
+
+    fn fixture(name: &str) -> SystemState {
+        let path = format!(
+            "{}/../../tests/fixtures/bootc/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        SystemState::from_host(&BootcHost::parse(&text).unwrap())
+    }
+
+    #[test]
+    fn no_sentence_uses_admin_words() {
+        let mut all = Vec::new();
+        for f in [
+            "up-to-date.json",
+            "update-available.json",
+            "update-staged.json",
+            "rollback-queued.json",
+            "not-booted.json",
+            "live-session.json",
+        ] {
+            let state = fixture(f);
+            for checked in [false, true] {
+                let m = update_headline(&state, checked);
+                all.push(m.title);
+                all.push(m.body);
+            }
+            let g = go_back_message(&state);
+            all.push(g.title);
+            all.push(g.body);
+        }
+        let v = Version {
+            version: Some("44.1".into()),
+            built: None,
+            digest: "sha256:aa".into(),
+            reference: None,
+            architecture: None,
+        };
+        for m in [go_back_confirm(&v), go_back_done()] {
+            all.push(m.title);
+            all.push(m.body);
+        }
+        for f in [
+            Failure::Check,
+            Failure::Update,
+            Failure::GoBack,
+            Failure::Busy,
+            Failure::NotAllowed,
+            Failure::NoHelper,
+        ] {
+            let m = failure(f);
+            all.push(m.title);
+            all.push(m.body);
+        }
+        for text in &all {
+            let lower = text.to_lowercase();
+            for word in JARGON {
+                assert!(!lower.contains(word), "`{word}` in: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn up_to_date_needs_a_check() {
+        let state = fixture("up-to-date.json");
+        assert_eq!(update_headline(&state, true).title, "Up to date");
+        assert_eq!(update_headline(&state, false).title, "No update found yet");
+    }
+
+    #[test]
+    fn staged_update_says_restart() {
+        let state = fixture("update-staged.json");
+        let m = update_headline(&state, true);
+        assert_eq!(m.title, "Update ready");
+        assert!(m.body.contains("Restart"));
+    }
+
+    #[test]
+    fn going_back_warns_about_the_waiting_update() {
+        let state = fixture("update-staged.json");
+        assert!(go_back_message(&state).body.contains("dropped"));
+    }
+}
