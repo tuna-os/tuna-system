@@ -133,6 +133,24 @@ jobs:
             out/tuna-system-helper-*.tar.gz
             out/tuna-system-helper-*.tar.gz.sha256
 
+  # The real helper on a real system bus, with a real polkit daemon and a real
+  # bootc, in a bootc image container. A container is not a booted system, so
+  # this proves the wiring and the refusals, not an update. See the script.
+  container-smoke:
+    needs: package-helper
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: helper-x86_64
+          path: helper
+      - name: Run the helper against bootc, polkit and D-Bus
+        run: scripts/container-smoke.sh helper/tuna-system-helper-*-x86_64.tar.gz
+
   # Enforces tuna-os/.github#12: major/minor Renovate updates must never
   # automerge. A syntactically valid renovate.json can still violate this
   # (see tuna-os/tunaOS#1612, tuna-os/tunaOS#1636) — this actually resolves
@@ -170,7 +188,7 @@ jobs:
   # needs; optional E2E jobs must report success or skipped.
   required-checks:
     if: always()
-    needs: [validate, screenshots, package-helper, renovate-policy, workflow-permissions, workflow-action-pins]
+    needs: [validate, screenshots, package-helper, container-smoke, renovate-policy, workflow-permissions, workflow-action-pins]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a required job did not succeed
