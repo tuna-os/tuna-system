@@ -70,14 +70,14 @@ jobs:
           path: out/screenshots
           if-no-files-found: error
 
-  # Builds the Flatpak against the GNOME 50 runtime, which every TunaOS desktop
+  # Builds the Flatpak against the GNOME 51 runtime, which every TunaOS desktop
   # image already installs for Bazaar. It builds a bundle and keeps it as a
   # build artifact. Nothing is published from here.
   flatpak:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
       - uses: actions/checkout@v7.0.1

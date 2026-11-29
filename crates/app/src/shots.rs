@@ -101,7 +101,16 @@ pub fn run(ctl: Rc<Controller>, dir: PathBuf, scenario: Scenario) {
                 shoot(&ctl, &dir, "no-previous-go-back");
             }
         }
-        ctl.window.close();
+        // Quit the application. An open dialog would keep a plain window close
+        // from ending the process.
+        if let Some(app) = ctl.window.application() {
+            app.quit();
+        }
+    });
+    // A story that stalls must not hang the job.
+    glib::timeout_add_seconds_local_once(150, || {
+        eprintln!("screenshots: the story took too long");
+        std::process::exit(3);
     });
 }
 

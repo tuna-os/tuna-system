@@ -45,7 +45,7 @@ pub fn version_label(v: &Version) -> String {
 pub fn update_headline(state: &SystemState, checked: bool) -> Message {
     match state {
         SystemState::NotImage => msg(
-            "Updates are not managed here",
+            "This app cannot update this computer",
             "This computer was not installed from a TunaOS system image, so this app cannot update it.",
         ),
         SystemState::LiveSession => msg(
@@ -66,7 +66,7 @@ pub fn update_headline(state: &SystemState, checked: bool) -> Message {
             ),
             UpdateState::NoneKnown if checked => msg("Up to date", "You have the newest version."),
             UpdateState::NoneKnown => msg(
-                "No update is waiting",
+                "No update found yet",
                 "Check for updates to make sure that you have the newest version.",
             ),
         },
@@ -90,7 +90,8 @@ pub fn go_back_message(state: &SystemState) -> Message {
         GoBack::Available(v) => {
             let mut body = format!(
                 "If something is wrong after an update, your computer can start {} again. \
-                 Your files, apps and accounts stay as they are.",
+                 Your files, apps and accounts stay as they are. \
+                 An automatic update can bring the newer version back later.",
                 version_label(v)
             );
             if waiting_update {
@@ -101,7 +102,8 @@ pub fn go_back_message(state: &SystemState) -> Message {
         GoBack::Queued(v) => msg(
             "Ready to go back",
             format!(
-                "Your computer starts {} the next time that you restart.",
+                "Your computer starts {} the next time that you restart. \
+                 An automatic update can bring the newer version back later.",
                 version_label(v)
             ),
         ),
@@ -263,7 +265,7 @@ mod tests {
     fn up_to_date_needs_a_check() {
         let state = fixture("up-to-date.json");
         assert_eq!(update_headline(&state, true).title, "Up to date");
-        assert_eq!(update_headline(&state, false).title, "No update is waiting");
+        assert_eq!(update_headline(&state, false).title, "No update found yet");
     }
 
     #[test]

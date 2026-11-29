@@ -20,7 +20,7 @@ run_scenario() { # scenario helper-flags...
 			-m org.freedesktop.DBus.NameHasOwner org.tunaos.System1 2>/dev/null | grep -q true && break
 		sleep 0.1
 	done
-	TUNA_SYSTEM_BUS=session "$bin/tuna-system" --screenshots "$out" --scenario "$scenario"
+	TUNA_SYSTEM_BUS=session timeout 200 "$bin/tuna-system" --screenshots "$out" --scenario "$scenario"
 }
 
 export -f run_scenario 2>/dev/null || true
