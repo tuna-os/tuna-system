@@ -90,6 +90,47 @@ jobs:
           cache-key: flatpak-builder-${{ github.sha }}
           upload-artifact: true
 
+  # Packs the root helper and its D-Bus, polkit and unit files into the tarball
+  # that an image build installs. A static musl program, so one build runs on
+  # every base. The tarball and its SHA-256 stay a build artifact: nothing is
+  # published from here.
+  package-helper:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    container:
+      image: fedora:46
+    steps:
+      - name: Install tools
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            cargo gcc git tar gzip file \
+            rust-std-static-${{ matrix.arch }}-unknown-linux-musl
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pack the helper
+        run: scripts/package-helper.sh out
+      - name: Check the helper is static and the tarball is complete
+        run: |
+          set -euo pipefail
+          tar -xzf out/tuna-system-helper-*.tar.gz -C out
+          file out/usr/libexec/tuna-system-helper | tee /dev/stderr | grep -q 'statically linked\|static-pie'
+          test -f out/usr/share/polkit-1/actions/org.tunaos.System1.policy
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: helper-${{ matrix.arch }}
+          path: |
+            out/tuna-system-helper-*.tar.gz
+            out/tuna-system-helper-*.tar.gz.sha256
+
   # Enforces tuna-os/.github#12: major/minor Renovate updates must never
   # automerge. A syntactically valid renovate.json can still violate this
   # (see tuna-os/tunaOS#1612, tuna-os/tunaOS#1636) — this actually resolves
@@ -127,7 +168,7 @@ jobs:
   # needs; optional E2E jobs must report success or skipped.
   required-checks:
     if: always()
-    needs: [validate, screenshots, renovate-policy, workflow-permissions, workflow-action-pins]
+    needs: [validate, screenshots, package-helper, renovate-policy, workflow-permissions, workflow-action-pins]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a required job did not succeed
