@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Formatting, lints, unit tests of the data layer and the helper, and the
+  # files that the system reads. The container gives the same GTK and
+  # libadwaita as the GNOME images (the app needs them to compile).
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: fedora:46
+    steps:
+      - name: Install tools
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            cargo clippy rustfmt gcc pkgconf-pkg-config git just \
+            gtk4-devel libadwaita-devel glib2-devel \
+            desktop-file-utils libappstream-glib appstream libxml2 python3
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the local-equivalent checks
+        run: just check
+
+  # Draws every page against the scripted test helper under a virtual
+  # display, and keeps the pictures. Nothing here touches a real system.
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: fedora:46
+    steps:
+      - name: Install tools
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            cargo gcc pkgconf-pkg-config git just \
+            gtk4-devel libadwaita-devel glib2-devel \
+            xorg-x11-server-Xvfb xauth dbus-daemon \
+            adwaita-icon-theme adwaita-sans-fonts google-noto-emoji-fonts mesa-dri-drivers
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Draw the pages
+        run: just screenshots out/screenshots
+      - name: Check that every picture exists
+        run: |
+          set -euo pipefail
+          n=$(find out/screenshots -name '*.png' -size +10k | wc -l)
+          echo "$n pictures"
+          test "$n" -ge 11
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: screenshots
+          path: out/screenshots
+          if-no-files-found: error
+
+  # Builds the Flatpak against the GNOME 50 runtime, which every TunaOS desktop
+  # image already installs for Bazaar. It builds a bundle and keeps it as a
+  # build artifact. Nothing is published from here.
+  flatpak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6.8
+        with:
+          manifest-path: flatpak/org.tunaos.System.json
+          bundle: org.tunaos.System.flatpak
+          cache-key: flatpak-builder-${{ github.sha }}
+          upload-artifact: true
+
+  # Enforces tuna-os/.github#12: major/minor Renovate updates must never
+  # automerge. A syntactically valid renovate.json can still violate this
+  # (see tuna-os/tunaOS#1612, tuna-os/tunaOS#1636) — this actually resolves
+  # the rule layering instead of just checking JSON schema.
+  renovate-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Renovate automerge policy
+        run: python3 scripts/check-renovate-automerge-policy.py renovate.json
+
+  # Enforces tuna-os/.github#155: every workflow declares an explicit
+  # top-level `permissions:` block (least privilege).
+  workflow-permissions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check workflow permissions
+        run: python3 scripts/check-workflow-permissions.py .github/workflows
+
+  workflow-action-pins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check workflow action pins
+        run: python3 scripts/check-workflow-action-pins.py .github/workflows
+
+  # The sole required branch-protection check. Add every mandatory job to
+  # needs; optional E2E jobs must report success or skipped.
+  required-checks:
+    if: always()
+    needs: [validate, screenshots, renovate-policy, workflow-permissions, workflow-action-pins]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if a required job did not succeed
+        env:
+          NEEDS: ${{ toJson(needs) }}
+        run: |
+          failed=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result | IN("success", "skipped") | not) | .key')
+          test -z "$failed" || { echo "Failed jobs: $failed"; exit 1; }

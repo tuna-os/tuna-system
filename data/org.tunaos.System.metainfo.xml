@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.tunaos.System</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>TunaOS System</name>
+  <summary>See your version, check for updates and go back</summary>
+  <description>
+    <p>One window, the same on every desktop. See which version of TunaOS you run, check for an update, restart to finish it, and go back to the previous version if something is wrong.</p>
+  </description>
+  <launchable type="desktop-id">org.tunaos.System.desktop</launchable>
+  <url type="homepage">https://github.com/tuna-os/tuna-system</url>
+  <url type="bugtracker">https://github.com/tuna-os/tuna-system/issues</url>
+  <developer id="org.tunaos">
+    <name>The TunaOS team</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>tuna-system</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-11-29"/>
+  </releases>
+</component>

@@ -1,0 +1,10 @@
+[Unit]
+Description=TunaOS System helper (asks polkit, then runs bootc)
+Documentation=https://github.com/tuna-os/tuna-system
+
+[Service]
+Type=dbus
+BusName=org.tunaos.System1
+ExecStart=/usr/libexec/tuna-system-helper
+ProtectHome=yes
+PrivateTmp=yes

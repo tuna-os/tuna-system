@@ -1,0 +1,44 @@
+{
+    "id": "org.tunaos.System",
+    "runtime": "org.gnome.Platform",
+    "runtime-version": "50",
+    "sdk": "org.gnome.Sdk",
+    "sdk-extensions": [
+        "org.freedesktop.Sdk.Extension.rust-stable"
+    ],
+    "command": "tuna-system",
+    "finish-args": [
+        "--device=dri",
+        "--share=ipc",
+        "--socket=wayland",
+        "--socket=fallback-x11",
+        "--system-talk-name=org.tunaos.System1",
+        "--system-talk-name=org.freedesktop.login1"
+    ],
+    "build-options": {
+        "append-path": "/usr/lib/sdk/rust-stable/bin",
+        "build-args": [
+            "--share=network"
+        ]
+    },
+    "modules": [
+        {
+            "name": "tuna-system",
+            "buildsystem": "simple",
+            "build-commands": [
+                "cargo build --release --locked -p tuna-system",
+                "install -Dm755 target/release/tuna-system /app/bin/tuna-system",
+                "install -Dm644 data/org.tunaos.System.desktop /app/share/applications/org.tunaos.System.desktop",
+                "install -Dm644 data/org.tunaos.System.metainfo.xml /app/share/metainfo/org.tunaos.System.metainfo.xml",
+                "install -Dm644 data/icons/hicolor/scalable/apps/org.tunaos.System.svg /app/share/icons/hicolor/scalable/apps/org.tunaos.System.svg",
+                "install -Dm644 data/icons/hicolor/symbolic/apps/org.tunaos.System-symbolic.svg /app/share/icons/hicolor/symbolic/apps/org.tunaos.System-symbolic.svg"
+            ],
+            "sources": [
+                {
+                    "type": "dir",
+                    "path": ".."
+                }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,123 @@
+//! The D-Bus face of the helper: `org.tunaos.System1`.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use zbus::message::Header;
+use zbus::object_server::SignalEmitter;
+
+use crate::engine::{Engine, Error, Notifier, Operation};
+
+/// What a call can fail with. The names are in `tuna_system_core::dbus::error`.
+#[derive(Debug, zbus::DBusError)]
+#[zbus(prefix = "org.tunaos.System1.Error")]
+pub enum DbusError {
+    #[zbus(error)]
+    ZBus(zbus::Error),
+    NotAllowed(String),
+    Busy(String),
+    NotImage(String),
+    Failed(String),
+}
+
+impl From<Error> for DbusError {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::NotAllowed(m) => DbusError::NotAllowed(m),
+            Error::Busy => DbusError::Busy(e.to_string()),
+            Error::NotImage => DbusError::NotImage(e.to_string()),
+            Error::Failed(m) => DbusError::Failed(m),
+        }
+    }
+}
+
+pub struct System1 {
+    engine: Arc<Engine>,
+    activity: Arc<tokio::sync::Notify>,
+}
+
+impl System1 {
+    pub fn new(engine: Arc<Engine>, activity: Arc<tokio::sync::Notify>) -> Self {
+        System1 { engine, activity }
+    }
+
+    async fn call(
+        &self,
+        header: &Header<'_>,
+        emitter: &SignalEmitter<'_>,
+        op: Operation,
+    ) -> Result<String, DbusError> {
+        self.activity.notify_one();
+        let sender = header
+            .sender()
+            .ok_or_else(|| DbusError::NotAllowed("the caller has no bus name".into()))?
+            .to_string();
+        let tell = Tell(emitter.to_owned());
+        let result = self.engine.run(&sender, op, &tell).await;
+        self.activity.notify_one();
+        Ok(result?)
+    }
+}
+
+struct Tell(SignalEmitter<'static>);
+
+#[async_trait]
+impl Notifier for Tell {
+    async fn changed(&self, current: Option<Operation>) {
+        let name = current.map(Operation::name).unwrap_or("");
+        let _ = System1::operation_changed(&self.0, name).await;
+    }
+}
+
+#[zbus::interface(name = "org.tunaos.System1")]
+impl System1 {
+    /// The state of the system as the text of `bootc status`.
+    async fn get_status(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<String, DbusError> {
+        self.call(&header, &emitter, Operation::Read).await
+    }
+
+    /// Asks the image source for a newer version, then returns the state.
+    async fn check_for_update(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<String, DbusError> {
+        self.call(&header, &emitter, Operation::Check).await
+    }
+
+    /// Downloads the newer version, then returns the state.
+    async fn install_update(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<String, DbusError> {
+        self.call(&header, &emitter, Operation::Install).await
+    }
+
+    /// Queues the previous version for the next restart, then returns the state.
+    async fn go_back(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<String, DbusError> {
+        self.call(&header, &emitter, Operation::GoBack).await
+    }
+
+    /// The operation that runs now (`check`, `install`, `go-back`), or empty.
+    #[zbus(property(emits_changed_signal = "false"))]
+    async fn operation(&self) -> String {
+        self.engine
+            .current()
+            .map(Operation::name)
+            .unwrap_or("")
+            .to_string()
+    }
+
+    /// Sent when `Operation` changes.
+    #[zbus(signal)]
+    async fn operation_changed(emitter: &SignalEmitter<'_>, name: &str) -> zbus::Result<()>;
+}

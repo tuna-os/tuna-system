@@ -1,0 +1,45 @@
+{
+  "apiVersion": "org.containers.bootc/v1",
+  "kind": "BootcHost",
+  "metadata": {
+    "name": "host"
+  },
+  "spec": {
+    "image": {
+      "image": "ghcr.io/tuna-os/bonito:gnome",
+      "transport": "registry"
+    },
+    "bootOrder": "default"
+  },
+  "status": {
+    "staged": null,
+    "booted": {
+      "image": {
+        "image": {
+          "image": "ghcr.io/tuna-os/bonito:gnome",
+          "transport": "registry"
+        },
+        "version": "44.20261128.0",
+        "timestamp": "2026-11-28T03:12:45Z",
+        "imageDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "architecture": "amd64"
+      },
+      "cachedUpdate": null,
+      "incompatible": false,
+      "pinned": false,
+      "softRebootCapable": false,
+      "downloadOnly": false,
+      "store": "ostreeContainer",
+      "ostree": {
+        "checksum": "1111111111111111111111111111111111111111111111111111111111111111",
+        "deploySerial": 0,
+        "stateroot": "default"
+      }
+    },
+    "rollback": null,
+    "rollbackQueued": false,
+    "readOnly": false,
+    "type": "bootcHost",
+    "usrOverlay": null
+  }
+}

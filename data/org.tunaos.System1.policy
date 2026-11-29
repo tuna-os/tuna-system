@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<!-- One action per call of the helper. Reading and checking need no password
+     for someone at the screen. Changing the system asks an administrator,
+     as rpm-ostree does for the same changes. -->
+<policyconfig>
+  <vendor>TunaOS</vendor>
+  <vendor_url>https://github.com/tuna-os/tuna-system</vendor_url>
+
+  <action id="org.tunaos.System1.read">
+    <description>Show which version of the system runs</description>
+    <message>Authentication is required to show the system version</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>yes</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.tunaos.System1.check-for-update">
+    <description>Check for a system update</description>
+    <message>Authentication is required to check for a system update</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.tunaos.System1.install-update">
+    <description>Install a system update</description>
+    <message>Authentication is required to install a system update</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.tunaos.System1.go-back">
+    <description>Go back to the previous version of the system</description>
+    <message>Authentication is required to go back to the previous version</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

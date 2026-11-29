@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=TunaOS System
+Comment=See your version, check for updates and go back
+Exec=tuna-system
+Icon=org.tunaos.System
+Terminal=false
+Categories=System;Settings;
+Keywords=update;version;about;rollback;restart;recovery;
+StartupNotify=true

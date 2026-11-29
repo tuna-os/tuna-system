@@ -1,0 +1,16 @@
+[package]
+name = "tuna-system"
+description = "TunaOS System: your version, updates and the way back, in one window."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tuna-system-core.workspace = true
+gtk = { package = "gtk4", version = "0.11" }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+
+[lints]
+workspace = true
