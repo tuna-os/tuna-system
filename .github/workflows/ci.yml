@@ -111,8 +111,10 @@ jobs:
       - name: Install tools
         run: |
           dnf install -y --setopt=install_weak_deps=False \
-            cargo gcc git tar gzip file \
-            rust-std-static-${{ matrix.arch }}-unknown-linux-musl
+            rustup gcc git tar gzip file
+          rustup-init -y --profile minimal --default-toolchain stable \
+            --target ${{ matrix.arch }}-unknown-linux-musl
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
