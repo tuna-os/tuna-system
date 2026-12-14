@@ -1,7 +1,7 @@
 //! Asking polkit.
 
 use async_trait::async_trait;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 /// Decides whether a caller may do an action.
 #[async_trait]
@@ -29,7 +29,7 @@ trait PolkitAuthority {
     #[allow(clippy::type_complexity)]
     fn check_authorization(
         &self,
-        subject: &(&str, std::collections::HashMap<&str, Value<'_>>),
+        subject: &(&str, std::collections::HashMap<&str, Variant<'_>>),
         action_id: &str,
         details: &std::collections::HashMap<&str, &str>,
         flags: u32,
@@ -58,7 +58,7 @@ impl Authority for Polkit {
             .await
             .map_err(|e| Denied::Unreachable(e.to_string()))?;
         let mut subject_details = std::collections::HashMap::new();
-        subject_details.insert("name", Value::from(sender));
+        subject_details.insert("name", Variant::from(sender));
         let (authorized, _challenge, _details) = proxy
             .check_authorization(
                 &("system-bus-name", subject_details),

@@ -23,7 +23,7 @@ async fn main() -> zbus::Result<()> {
         }
     }
     let engine = Arc::new(Engine::new(Box::new(Yes), Box::new(story)));
-    let bus = zbus::connection::Builder::session()?.build().await?;
+    let bus = zbus::connection::Builder::session().build().await?;
     bus.object_server()
         .at(
             OBJECT_PATH,

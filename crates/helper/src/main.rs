@@ -15,7 +15,7 @@ const IDLE: Duration = Duration::from_secs(60);
 #[tokio::main]
 async fn main() -> zbus::Result<()> {
     let activity = Arc::new(tokio::sync::Notify::new());
-    let bus = zbus::connection::Builder::system()?.build().await?;
+    let bus = zbus::connection::Builder::system().build().await?;
     let engine = Arc::new(Engine::new(
         Box::new(Polkit::new(bus.clone())),
         Box::new(System::default()),
