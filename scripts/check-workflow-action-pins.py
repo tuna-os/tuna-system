@@ -133,7 +133,7 @@ def check_uses_value(value, self_repo=None, locked=frozenset()):
     """Return a violation string for one `uses:` value, or None if pinned.
 
     A reference into `self_repo` (the repository being checked, e.g.
-    `tuna-os/.github/.github/actions/ste-lint@main` inside tuna-os/.github) is
+    `tuna-os/.github/.github/actions/<name>@main` inside tuna-os/.github) is
     exempt: it resolves to the same tree whose workflows are being run, so a
     SHA pin adds no trust boundary and only lets the reference go stale.
 
