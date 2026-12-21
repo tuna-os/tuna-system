@@ -3,7 +3,10 @@
 //! Order of every call: ask polkit, take the one work slot, run bootc with
 //! fixed arguments, check that the answer is a bootc status document.
 
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use tuna_system_core::bootc::BootcHost;
 use tuna_system_core::dbus::action;
@@ -87,6 +90,7 @@ pub struct Engine {
     authority: Box<dyn Authority>,
     bootc: Box<dyn Bootc>,
     current: Mutex<Option<Operation>>,
+    active_calls: AtomicUsize,
 }
 
 impl Engine {
@@ -95,12 +99,18 @@ impl Engine {
             authority,
             bootc,
             current: Mutex::new(None),
+            active_calls: AtomicUsize::new(0),
         }
     }
 
     /// The operation that runs now, if any.
     pub fn current(&self) -> Option<Operation> {
         *self.current.lock().unwrap()
+    }
+
+    /// Whether a call is running, including one still waiting for polkit.
+    pub fn has_active_calls(&self) -> bool {
+        self.active_calls.load(Ordering::Relaxed) != 0
     }
 
     /// Does one call. `notify` hears of it after the work slot is taken and
@@ -111,6 +121,7 @@ impl Engine {
         op: Operation,
         notify: &dyn Notifier,
     ) -> Result<String, Error> {
+        let _call = InFlight::new(&self.active_calls);
         // Ask first, without holding the slot: a password dialog can wait long.
         self.authority
             .check(sender, op.action())
@@ -157,6 +168,21 @@ impl Engine {
                 Error::Failed(e.to_string())
             }
         })
+    }
+}
+
+struct InFlight<'a>(&'a AtomicUsize);
+
+impl<'a> InFlight<'a> {
+    fn new(active_calls: &'a AtomicUsize) -> Self {
+        active_calls.fetch_add(1, Ordering::Relaxed);
+        InFlight(active_calls)
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
