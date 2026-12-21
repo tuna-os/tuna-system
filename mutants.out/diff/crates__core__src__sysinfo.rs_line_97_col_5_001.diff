@@ -1,0 +1,25 @@
+--- crates/core/src/sysinfo.rs
++++ replace previous_line -> String with "xyzzy".into()
+@@ -89,21 +89,17 @@
+     match u {
+         UpdateState::Ready(v) => format!("ready, restart to finish ({})", short(v)),
+         UpdateState::Available(v) => format!("available ({})", short(v)),
+         UpdateState::NoneKnown => "none found".to_string(),
+     }
+ }
+ 
+ fn previous_line(g: &GoBack) -> String {
+-    match g {
+-        GoBack::Unavailable => "none".to_string(),
+-        GoBack::Available(v) => format!("kept ({})", short(v)),
+-        GoBack::Queued(v) => format!("starts at the next restart ({})", short(v)),
+-    }
++    "xyzzy".into() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn short(v: &Version) -> String {
+     match (&v.version, v.digest.is_empty()) {
+         (Some(version), _) => version.clone(),
+         (None, false) => format!("fingerprint {}", v.short_digest()),
+         (None, true) => "unnamed".to_string(),
+     }

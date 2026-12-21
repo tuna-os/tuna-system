@@ -1,0 +1,21 @@
+--- crates/core/src/sysinfo.rs
++++ replace line with ()
+@@ -66,17 +66,17 @@
+             "\nCopied from TunaOS System {}\n",
+             self.app_version
+         ));
+         out
+     }
+ }
+ 
+ fn line(out: &mut String, label: &str, value: Option<&str>) {
+-    out.push_str(&format!("{label}: {}\n", value.unwrap_or("not known")));
++    () /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn version_lines(out: &mut String, label: &str, v: &Version) {
+     line(out, &format!("{label} version"), v.version.as_deref());
+     let built = v.built.as_ref().map(plain_date);
+     line(out, "Built", built.as_deref());
+     line(out, "Image", v.reference.as_deref());
+     if !v.digest.is_empty() {

@@ -1,0 +1,21 @@
+--- crates/core/src/osrelease.rs
++++ replace OsRelease::display_name -> Option<&str> with Some("xyzzy")
+@@ -50,17 +50,17 @@
+         self.0
+             .get(key)
+             .map(String::as_str)
+             .filter(|v| !v.is_empty())
+     }
+ 
+     /// The name for a person: `PRETTY_NAME`, then `NAME`.
+     pub fn display_name(&self) -> Option<&str> {
+-        self.get("PRETTY_NAME").or_else(|| self.get("NAME"))
++        Some("xyzzy") /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     /// The version for a person: `VERSION_ID`, then `IMAGE_VERSION`, then `BUILD_ID`.
+     pub fn display_version(&self) -> Option<&str> {
+         self.get("VERSION_ID")
+             .or_else(|| self.get("IMAGE_VERSION"))
+             .or_else(|| self.get("BUILD_ID"))
+     }

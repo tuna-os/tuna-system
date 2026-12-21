@@ -1,0 +1,21 @@
+--- crates/core/src/facts.rs
++++ replace match guard v.trim() == "2" with false in tpm
+@@ -46,17 +46,17 @@
+ }
+ 
+ pub fn tpm(root: &Path) -> Tpm {
+     let dir = root.join("sys/class/tpm/tpm0");
+     if !dir.exists() {
+         return Tpm::Missing;
+     }
+     match std::fs::read_to_string(dir.join("tpm_version_major")) {
+-        Ok(v) if v.trim() == "2" => Tpm::Version2,
++        Ok(v) if false /* ~ changed by cargo-mutants ~ */ => Tpm::Version2,
+         Ok(_) => Tpm::Version12,
+         // No version file: a 2.0 chip behind the resource manager. Treat as 2.
+         Err(_) => Tpm::Version2,
+     }
+ }
+ 
+ /// The running kernel, for example `6.17.9-300.fc44.x86_64`.
+ pub fn kernel(root: &Path) -> Option<String> {

@@ -1,0 +1,26 @@
+--- crates/helper/src/engine.rs
++++ replace Operation::action -> &'static str with "xyzzy"
+@@ -22,22 +22,17 @@
+     Install,
+     /// Start the previous version at the next restart.
+     GoBack,
+ }
+ 
+ impl Operation {
+     /// The polkit action that guards it.
+     pub fn action(self) -> &'static str {
+-        match self {
+-            Operation::Read => action::READ,
+-            Operation::Check => action::CHECK,
+-            Operation::Install => action::UPDATE,
+-            Operation::GoBack => action::GO_BACK,
+-        }
++        "xyzzy" /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     /// The value of the `Operation` property while it runs.
+     pub fn name(self) -> &'static str {
+         match self {
+             Operation::Read => "read",
+             Operation::Check => "check",
+             Operation::Install => "install",

@@ -1,0 +1,21 @@
+--- crates/core/src/facts.rs
++++ delete ! in tpm
+@@ -42,17 +42,17 @@
+         Err(_) if root.join("sys/firmware/efi").is_dir() => SecureBoot::Unknown,
+         Err(_) if root.join("sys/firmware").is_dir() => SecureBoot::NotUefi,
+         Err(_) => SecureBoot::Unknown,
+     }
+ }
+ 
+ pub fn tpm(root: &Path) -> Tpm {
+     let dir = root.join("sys/class/tpm/tpm0");
+-    if !dir.exists() {
++    if  /* ~ changed by cargo-mutants ~ */dir.exists() {
+         return Tpm::Missing;
+     }
+     match std::fs::read_to_string(dir.join("tpm_version_major")) {
+         Ok(v) if v.trim() == "2" => Tpm::Version2,
+         Ok(_) => Tpm::Version12,
+         // No version file: a 2.0 chip behind the resource manager. Treat as 2.
+         Err(_) => Tpm::Version2,
+     }

@@ -154,6 +154,7 @@ mod tests {
         assert!(text.contains("Edition: Bonito gnome\n"));
         assert!(text.contains("Running version: "));
         assert!(text.contains("Update: ready"));
+        assert!(text.contains("Update: ready, restart to finish"));
         assert!(text.contains("44.20261129.0"));
         assert!(text.contains("Previous version: kept"));
         assert!(text.contains("44.20261120.0"));

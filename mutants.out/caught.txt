@@ -1,0 +1,103 @@
+crates/core/src/bootc.rs:116:12: delete ! in BootcHost::parse
+crates/core/src/bootc.rs:124:9: replace BootcHost::is_bootc_system -> bool with true
+crates/core/src/bootc.rs:124:9: replace BootcHost::is_bootc_system -> bool with false
+crates/core/src/facts.rs:34:22: replace match guard bytes.len() >= 5 with true in secure_boot
+crates/core/src/facts.rs:34:22: replace match guard bytes.len() >= 5 with false in secure_boot
+crates/core/src/facts.rs:42:19: replace match guard root.join("sys/firmware/efi").is_dir() with true in secure_boot
+crates/core/src/facts.rs:42:19: replace match guard root.join("sys/firmware/efi").is_dir() with false in secure_boot
+crates/core/src/facts.rs:43:19: replace match guard root.join("sys/firmware").is_dir() with true in secure_boot
+crates/core/src/facts.rs:43:19: replace match guard root.join("sys/firmware").is_dir() with false in secure_boot
+crates/core/src/facts.rs:34:34: replace >= with < in secure_boot
+crates/core/src/facts.rs:35:25: replace == with != in secure_boot
+crates/core/src/facts.rs:50:8: delete ! in tpm
+crates/core/src/facts.rs:54:18: replace match guard v.trim() == "2" with true in tpm
+crates/core/src/facts.rs:54:18: replace match guard v.trim() == "2" with false in tpm
+crates/core/src/facts.rs:54:27: replace == with != in tpm
+crates/core/src/facts.rs:63:5: replace kernel -> Option<String> with None
+crates/core/src/facts.rs:63:5: replace kernel -> Option<String> with Some(String::new())
+crates/core/src/facts.rs:63:5: replace kernel -> Option<String> with Some("xyzzy".into())
+crates/core/src/facts.rs:66:21: delete ! in kernel
+crates/core/src/model.rs:27:55: delete ! in Version::from_image
+crates/core/src/model.rs:40:9: replace Version::short_digest -> &str with ""
+crates/core/src/model.rs:40:9: replace Version::short_digest -> &str with "xyzzy"
+crates/core/src/model.rs:118:54: replace && with || in update_state
+crates/core/src/model.rs:118:33: delete ! in update_state
+crates/core/src/model.rs:118:66: replace != with == in update_state
+crates/core/src/osrelease.rs:16:9: replace OsRelease::parse -> Self with Default::default()
+crates/core/src/osrelease.rs:25:31: replace || with && in OsRelease::parse
+crates/core/src/osrelease.rs:25:34: delete ! in OsRelease::parse
+crates/core/src/osrelease.rs:25:81: replace || with && in OsRelease::parse
+crates/core/src/osrelease.rs:25:86: replace == with != in OsRelease::parse
+crates/core/src/osrelease.rs:36:9: replace OsRelease::read_host -> Self with Default::default()
+crates/core/src/osrelease.rs:50:9: replace OsRelease::get -> Option<&str> with None
+crates/core/src/osrelease.rs:50:9: replace OsRelease::get -> Option<&str> with Some("")
+crates/core/src/osrelease.rs:50:9: replace OsRelease::get -> Option<&str> with Some("xyzzy")
+crates/core/src/osrelease.rs:53:25: delete ! in OsRelease::get
+crates/core/src/osrelease.rs:58:9: replace OsRelease::display_name -> Option<&str> with None
+crates/core/src/osrelease.rs:58:9: replace OsRelease::display_name -> Option<&str> with Some("")
+crates/core/src/osrelease.rs:58:9: replace OsRelease::display_name -> Option<&str> with Some("xyzzy")
+crates/core/src/osrelease.rs:63:9: replace OsRelease::display_version -> Option<&str> with None
+crates/core/src/osrelease.rs:63:9: replace OsRelease::display_version -> Option<&str> with Some("")
+crates/core/src/osrelease.rs:63:9: replace OsRelease::display_version -> Option<&str> with Some("xyzzy")
+crates/core/src/osrelease.rs:70:5: replace unquote -> String with String::new()
+crates/core/src/osrelease.rs:70:5: replace unquote -> String with "xyzzy".into()
+crates/core/src/osrelease.rs:71:46: replace && with || in unquote
+crates/core/src/osrelease.rs:71:25: replace && with || in unquote
+crates/core/src/osrelease.rs:71:20: replace >= with < in unquote
+crates/core/src/osrelease.rs:71:37: replace == with != in unquote
+crates/core/src/osrelease.rs:71:72: replace == with != in unquote
+crates/core/src/osrelease.rs:71:67: replace - with + in unquote
+crates/core/src/osrelease.rs:71:67: replace - with / in unquote
+crates/core/src/osrelease.rs:72:37: replace - with + in unquote
+crates/core/src/osrelease.rs:72:37: replace - with / in unquote
+crates/core/src/osrelease.rs:74:45: replace && with || in unquote
+crates/core/src/osrelease.rs:74:25: replace && with || in unquote
+crates/core/src/osrelease.rs:74:20: replace >= with < in unquote
+crates/core/src/osrelease.rs:74:37: replace == with != in unquote
+crates/core/src/osrelease.rs:74:71: replace == with != in unquote
+crates/core/src/osrelease.rs:74:66: replace - with + in unquote
+crates/core/src/osrelease.rs:74:66: replace - with / in unquote
+crates/core/src/osrelease.rs:75:43: replace - with + in unquote
+crates/core/src/osrelease.rs:75:43: replace - with / in unquote
+crates/core/src/osrelease.rs:79:18: replace == with != in unquote
+crates/core/src/sysinfo.rs:26:9: replace SystemInfo<'_>::to_text -> String with String::new()
+crates/core/src/sysinfo.rs:26:9: replace SystemInfo<'_>::to_text -> String with "xyzzy".into()
+crates/core/src/sysinfo.rs:74:5: replace line with ()
+crates/core/src/sysinfo.rs:78:5: replace version_lines with ()
+crates/core/src/sysinfo.rs:82:8: delete ! in version_lines
+crates/core/src/sysinfo.rs:89:5: replace update_line -> String with String::new()
+crates/core/src/sysinfo.rs:89:5: replace update_line -> String with "xyzzy".into()
+crates/core/src/sysinfo.rs:97:5: replace previous_line -> String with String::new()
+crates/core/src/sysinfo.rs:97:5: replace previous_line -> String with "xyzzy".into()
+crates/core/src/sysinfo.rs:105:5: replace short -> String with String::new()
+crates/core/src/sysinfo.rs:105:5: replace short -> String with "xyzzy".into()
+crates/core/src/sysinfo.rs:113:5: replace secure_boot_word -> &'static str with ""
+crates/core/src/sysinfo.rs:113:5: replace secure_boot_word -> &'static str with "xyzzy"
+crates/core/src/sysinfo.rs:122:5: replace tpm_word -> &'static str with ""
+crates/core/src/sysinfo.rs:122:5: replace tpm_word -> &'static str with "xyzzy"
+crates/core/src/text.rs:28:5: replace plain_date -> String with String::new()
+crates/core/src/text.rs:28:5: replace plain_date -> String with "xyzzy".into()
+crates/core/src/text.rs:33:5: replace version_label -> String with String::new()
+crates/core/src/text.rs:33:5: replace version_label -> String with "xyzzy".into()
+crates/core/src/text.rs:67:39: replace match guard checked with true in update_headline
+crates/core/src/text.rs:67:39: replace match guard checked with false in update_headline
+crates/core/src/text.rs:171:5: replace capitalize -> String with String::new()
+crates/core/src/text.rs:171:5: replace capitalize -> String with "xyzzy".into()
+crates/helper/src/engine.rs:30:9: replace Operation::action -> &'static str with ""
+crates/helper/src/engine.rs:30:9: replace Operation::action -> &'static str with "xyzzy"
+crates/helper/src/engine.rs:40:9: replace Operation::name -> &'static str with ""
+crates/helper/src/engine.rs:40:9: replace Operation::name -> &'static str with "xyzzy"
+crates/helper/src/engine.rs:51:9: replace Operation::work -> Option<&'static[&'static str]> with None
+crates/helper/src/engine.rs:51:9: replace Operation::work -> Option<&'static[&'static str]> with Some(Vec::leak(Vec::new()))
+crates/helper/src/engine.rs:51:9: replace Operation::work -> Option<&'static[&'static str]> with Some(Vec::leak(vec![""]))
+crates/helper/src/engine.rs:51:9: replace Operation::work -> Option<&'static[&'static str]> with Some(Vec::leak(vec!["xyzzy"]))
+crates/helper/src/engine.rs:103:9: replace Engine::current -> Option<Operation> with None
+crates/helper/src/engine.rs:115:9: replace Engine::run -> Result<String, Error> with Ok(String::new())
+crates/helper/src/engine.rs:115:9: replace Engine::run -> Result<String, Error> with Ok("xyzzy".into())
+crates/helper/src/engine.rs:137:9: replace Engine::work -> Result<String, Error> with Ok(String::new())
+crates/helper/src/engine.rs:137:9: replace Engine::work -> Result<String, Error> with Ok("xyzzy".into())
+crates/helper/src/engine.rs:139:16: delete ! in Engine::work
+crates/helper/src/engine.rs:144:12: delete ! in Engine::work
+crates/helper/src/engine.rs:154:25: replace == with != in Engine::exec
+crates/helper/src/engine.rs:165:5: replace tail -> String with String::new()
+crates/helper/src/engine.rs:165:5: replace tail -> String with "xyzzy".into()

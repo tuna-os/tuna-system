@@ -1,0 +1,24 @@
+--- crates/core/src/facts.rs
++++ replace kernel -> Option<String> with None
+@@ -55,20 +55,17 @@
+         Ok(_) => Tpm::Version12,
+         // No version file: a 2.0 chip behind the resource manager. Treat as 2.
+         Err(_) => Tpm::Version2,
+     }
+ }
+ 
+ /// The running kernel, for example `6.17.9-300.fc44.x86_64`.
+ pub fn kernel(root: &Path) -> Option<String> {
+-    std::fs::read_to_string(root.join("proc/sys/kernel/osrelease"))
+-        .ok()
+-        .map(|s| s.trim().to_string())
+-        .filter(|s| !s.is_empty())
++    None /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+     use std::fs;
+ 
+     fn tree() -> tempdir::Dir {

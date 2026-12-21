@@ -1,0 +1,25 @@
+--- crates/core/src/text.rs
++++ replace go_back_confirm -> Message with Default::default()
+@@ -107,21 +107,17 @@
+                 version_label(v)
+             ),
+         ),
+     }
+ }
+ 
+ /// The question in the dialog before going back.
+ pub fn go_back_confirm(previous: &Version) -> Message {
+-    msg(
+-        format!("Go back to {}?", version_label(previous)),
+-        "Your computer starts this version the next time that you restart. Your files and apps stay. \
+-         System settings return to how they were in that version.",
+-    )
++    Default::default() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Said after going back is set up.
+ pub fn go_back_done() -> Message {
+     msg(
+         "Ready to go back",
+         "Restart your computer to finish. You can undo this until you restart.",
+     )

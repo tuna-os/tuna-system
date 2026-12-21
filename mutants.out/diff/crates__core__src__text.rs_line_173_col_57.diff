@@ -1,0 +1,21 @@
+--- crates/core/src/text.rs
++++ replace + with - in capitalize
+@@ -165,17 +165,17 @@
+     Busy,
+     NotAllowed,
+     NoHelper,
+ }
+ 
+ fn capitalize(s: &str) -> String {
+     let mut c = s.chars();
+     match c.next() {
+-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
++        Some(f) => f.to_uppercase().collect::<String>() - /* ~ changed by cargo-mutants ~ */ c.as_str(),
+         None => String::new(),
+     }
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+     use crate::bootc::BootcHost;

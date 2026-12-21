@@ -1,0 +1,21 @@
+--- crates/core/src/model.rs
++++ delete ! in Version::from_image
+@@ -19,17 +19,17 @@
+     /// The image name, for example `ghcr.io/tuna-os/bonito:gnome`.
+     pub reference: Option<String>,
+     pub architecture: Option<String>,
+ }
+ 
+ impl Version {
+     fn from_image(image: &ImageStatus) -> Self {
+         Version {
+-            version: image.version.clone().filter(|v| !v.trim().is_empty()),
++            version: image.version.clone().filter(|v|  /* ~ changed by cargo-mutants ~ */v.trim().is_empty()),
+             built: image
+                 .timestamp
+                 .as_deref()
+                 .and_then(|t| DateTime::parse_from_rfc3339(t).ok()),
+             digest: image.image_digest.clone(),
+             reference: image.image.as_ref().map(|i| i.image.clone()),
+             architecture: image.architecture.clone(),
+         }

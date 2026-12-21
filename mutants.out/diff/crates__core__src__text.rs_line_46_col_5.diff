@@ -1,0 +1,48 @@
+--- crates/core/src/text.rs
++++ replace update_headline -> Message with Default::default()
+@@ -38,44 +38,17 @@
+         },
+     }
+ }
+ 
+ /// The headline on the Overview and Updates pages.
+ ///
+ /// `checked` is true after a check in this session found nothing new.
+ pub fn update_headline(state: &SystemState, checked: bool) -> Message {
+-    match state {
+-        SystemState::NotImage => msg(
+-            "This app cannot update this computer",
+-            "This computer was not installed from a TunaOS system image, so this app cannot update it.",
+-        ),
+-        SystemState::LiveSession => msg(
+-            "This is a live session",
+-            "Nothing is installed on this computer yet, so there is nothing to update.",
+-        ),
+-        SystemState::Managed(m) => match &m.update {
+-            UpdateState::Ready(v) => msg(
+-                "Update ready",
+-                format!(
+-                    "{} is installed. Restart your computer to finish.",
+-                    capitalize(&version_label(v))
+-                ),
+-            ),
+-            UpdateState::Available(v) => msg(
+-                "Update available",
+-                format!("{} is ready to download.", capitalize(&version_label(v))),
+-            ),
+-            UpdateState::NoneKnown if checked => msg("Up to date", "You have the newest version."),
+-            UpdateState::NoneKnown => msg(
+-                "No update found yet",
+-                "Check for updates to make sure that you have the newest version.",
+-            ),
+-        },
+-    }
++    Default::default() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// The Go back page.
+ pub fn go_back_message(state: &SystemState) -> Message {
+     let SystemState::Managed(m) = state else {
+         return msg(
+             "Going back is not possible here",
+             "This computer does not keep an earlier version.",

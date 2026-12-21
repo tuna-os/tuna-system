@@ -1,0 +1,21 @@
+--- crates/core/src/facts.rs
++++ replace match guard root.join("sys/firmware").is_dir() with false in secure_boot
+@@ -35,17 +35,17 @@
+             if bytes[4] == 1 {
+                 SecureBoot::On
+             } else {
+                 SecureBoot::Off
+             }
+         }
+         Ok(_) => SecureBoot::Unknown,
+         Err(_) if root.join("sys/firmware/efi").is_dir() => SecureBoot::Unknown,
+-        Err(_) if root.join("sys/firmware").is_dir() => SecureBoot::NotUefi,
++        Err(_) if false /* ~ changed by cargo-mutants ~ */ => SecureBoot::NotUefi,
+         Err(_) => SecureBoot::Unknown,
+     }
+ }
+ 
+ pub fn tpm(root: &Path) -> Tpm {
+     let dir = root.join("sys/class/tpm/tpm0");
+     if !dir.exists() {
+         return Tpm::Missing;

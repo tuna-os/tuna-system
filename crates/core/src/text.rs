@@ -201,6 +201,14 @@ mod tests {
             architecture: None,
         };
         assert!(version_label(&version).starts_with("the version from "));
+        let version = Version {
+            version: None,
+            built: None,
+            digest: String::new(),
+            reference: None,
+            architecture: None,
+        };
+        assert_eq!(version_label(&version), "this version");
         assert_eq!(capitalize("tuna"), "Tuna");
         assert_eq!(capitalize(""), "");
     }

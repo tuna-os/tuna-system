@@ -1,0 +1,22 @@
+--- crates/core/src/model.rs
++++ replace go_back -> GoBack with Default::default()
+@@ -133,18 +133,10 @@
+         && differs(&found)
+     {
+         return UpdateState::Available(found);
+     }
+     UpdateState::NoneKnown
+ }
+ 
+ fn go_back(host: &BootcHost) -> GoBack {
+-    let Some(image) = host.status.rollback.as_ref().and_then(|r| r.image.as_ref()) else {
+-        return GoBack::Unavailable;
+-    };
+-    let version = Version::from_image(image);
+-    if host.status.rollback_queued {
+-        GoBack::Queued(version)
+-    } else {
+-        GoBack::Available(version)
+-    }
++    Default::default() /* ~ changed by cargo-mutants ~ */
+ }

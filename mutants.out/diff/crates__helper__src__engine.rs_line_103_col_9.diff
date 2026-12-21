@@ -1,0 +1,21 @@
+--- crates/helper/src/engine.rs
++++ replace Engine::current -> Option<Operation> with None
+@@ -95,17 +95,17 @@
+             authority,
+             bootc,
+             current: Mutex::new(None),
+         }
+     }
+ 
+     /// The operation that runs now, if any.
+     pub fn current(&self) -> Option<Operation> {
+-        *self.current.lock().unwrap()
++        None /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     /// Does one call. `notify` hears of it after the work slot is taken and
+     /// after it is freed, so the service can announce the running operation.
+     pub async fn run(
+         &self,
+         sender: &str,
+         op: Operation,

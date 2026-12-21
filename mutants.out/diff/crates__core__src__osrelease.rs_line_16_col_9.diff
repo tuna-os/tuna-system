@@ -1,0 +1,35 @@
+--- crates/core/src/osrelease.rs
++++ replace OsRelease::parse -> Self with Default::default()
+@@ -8,31 +8,17 @@
+ use std::path::Path;
+ 
+ /// The fields of one `os-release` file.
+ #[derive(Debug, Clone, Default, PartialEq, Eq)]
+ pub struct OsRelease(BTreeMap<String, String>);
+ 
+ impl OsRelease {
+     pub fn parse(text: &str) -> Self {
+-        let mut map = BTreeMap::new();
+-        for line in text.lines() {
+-            let line = line.trim();
+-            if line.is_empty() || line.starts_with('#') {
+-                continue;
+-            }
+-            let Some((key, value)) = line.split_once('=') else {
+-                continue;
+-            };
+-            if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+-                continue;
+-            }
+-            map.insert(key.to_string(), unquote(value.trim()));
+-        }
+-        OsRelease(map)
++        Default::default() /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     /// Reads the host's file. In a Flatpak sandbox `/etc/os-release` is the
+     /// runtime's, so the host copy at `/run/host` comes first.
+     pub fn read_host(root: &Path) -> Self {
+         for rel in [
+             "run/host/os-release",
+             "run/host/usr/lib/os-release",

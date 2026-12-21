@@ -180,4 +180,22 @@ mod tests {
         let osr = OsRelease::read_host(&root.0);
         assert_eq!(osr.display_name(), Some("Host"));
     }
+
+    #[test]
+    fn falls_back_to_system_os_release_locations() {
+        let root = TempRoot::new();
+        let etc_path = root.0.join("etc/os-release");
+        std::fs::create_dir_all(etc_path.parent().unwrap()).unwrap();
+        std::fs::write(&etc_path, "NAME=System\n").unwrap();
+        assert_eq!(OsRelease::read_host(&root.0).display_name(), Some("System"));
+
+        std::fs::remove_file(&etc_path).unwrap();
+        let usr_lib_path = root.0.join("usr/lib/os-release");
+        std::fs::create_dir_all(usr_lib_path.parent().unwrap()).unwrap();
+        std::fs::write(&usr_lib_path, "NAME=Library\n").unwrap();
+        assert_eq!(
+            OsRelease::read_host(&root.0).display_name(),
+            Some("Library")
+        );
+    }
 }

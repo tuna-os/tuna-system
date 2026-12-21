@@ -1,0 +1,21 @@
+--- crates/core/src/osrelease.rs
++++ replace == with != in unquote
+@@ -71,17 +71,17 @@
+     if bytes.len() >= 2 && bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\'' {
+         return value[1..value.len() - 1].to_string();
+     }
+     if bytes.len() >= 2 && bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"' {
+         let inner = &value[1..value.len() - 1];
+         let mut out = String::with_capacity(inner.len());
+         let mut chars = inner.chars();
+         while let Some(c) = chars.next() {
+-            if c == '\\' {
++            if c != /* ~ changed by cargo-mutants ~ */ '\\' {
+                 match chars.next() {
+                     Some(n @ ('"' | '\\' | '$' | '`')) => out.push(n),
+                     Some(n) => {
+                         out.push('\\');
+                         out.push(n);
+                     }
+                     None => out.push('\\'),
+                 }

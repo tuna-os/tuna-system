@@ -1,0 +1,21 @@
+--- crates/core/src/facts.rs
++++ delete ! in kernel
+@@ -58,17 +58,17 @@
+     }
+ }
+ 
+ /// The running kernel, for example `6.17.9-300.fc44.x86_64`.
+ pub fn kernel(root: &Path) -> Option<String> {
+     std::fs::read_to_string(root.join("proc/sys/kernel/osrelease"))
+         .ok()
+         .map(|s| s.trim().to_string())
+-        .filter(|s| !s.is_empty())
++        .filter(|s|  /* ~ changed by cargo-mutants ~ */s.is_empty())
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+     use std::fs;
+ 
+     fn tree() -> tempdir::Dir {

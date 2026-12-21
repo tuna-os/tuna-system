@@ -1,0 +1,53 @@
+--- crates/core/src/text.rs
++++ replace go_back_message -> Message with Default::default()
+@@ -70,49 +70,17 @@
+                 "Check for updates to make sure that you have the newest version.",
+             ),
+         },
+     }
+ }
+ 
+ /// The Go back page.
+ pub fn go_back_message(state: &SystemState) -> Message {
+-    let SystemState::Managed(m) = state else {
+-        return msg(
+-            "Going back is not possible here",
+-            "This computer does not keep an earlier version.",
+-        );
+-    };
+-    let waiting_update = matches!(m.update, UpdateState::Ready(_));
+-    match &m.previous {
+-        GoBack::Unavailable => msg(
+-            "No earlier version yet",
+-            "After your next update, this version stays on your computer as a safe copy. Then you can come back to it.",
+-        ),
+-        GoBack::Available(v) => {
+-            let mut body = format!(
+-                "If something is wrong after an update, your computer can start {} again. \
+-                 Your files, apps and accounts stay as they are. \
+-                 An automatic update can bring the newer version back later.",
+-                version_label(v)
+-            );
+-            if waiting_update {
+-                body.push_str(" The update that waits to install is dropped.");
+-            }
+-            msg("Go back to the previous version", body)
+-        }
+-        GoBack::Queued(v) => msg(
+-            "Ready to go back",
+-            format!(
+-                "Your computer starts {} the next time that you restart. \
+-                 An automatic update can bring the newer version back later.",
+-                version_label(v)
+-            ),
+-        ),
+-    }
++    Default::default() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// The question in the dialog before going back.
+ pub fn go_back_confirm(previous: &Version) -> Message {
+     msg(
+         format!("Go back to {}?", version_label(previous)),
+         "Your computer starts this version the next time that you restart. Your files and apps stay. \
+          System settings return to how they were in that version.",

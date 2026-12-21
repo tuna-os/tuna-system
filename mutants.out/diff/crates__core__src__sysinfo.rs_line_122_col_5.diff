@@ -1,0 +1,25 @@
+--- crates/core/src/sysinfo.rs
++++ replace tpm_word -> &'static str with ""
+@@ -114,21 +114,17 @@
+         SecureBoot::On => "on",
+         SecureBoot::Off => "off",
+         SecureBoot::NotUefi => "not available (not started in UEFI mode)",
+         SecureBoot::Unknown => "not known",
+     }
+ }
+ 
+ pub fn tpm_word(t: Tpm) -> &'static str {
+-    match t {
+-        Tpm::Missing => "none found",
+-        Tpm::Version12 => "found, version 1.2 (too old to unlock the disk)",
+-        Tpm::Version2 => "found, version 2.0",
+-    }
++    "" /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+     use crate::bootc::BootcHost;
+ 
+     #[test]

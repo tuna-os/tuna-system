@@ -1,0 +1,39 @@
+--- crates/helper/src/engine.rs
++++ replace Engine::run -> Result<String, Error> with Ok("xyzzy".into())
+@@ -107,35 +107,17 @@
+     /// after it is freed, so the service can announce the running operation.
+     pub async fn run(
+         &self,
+         sender: &str,
+         op: Operation,
+         notify: &dyn Notifier,
+     ) -> Result<String, Error> {
+         // Ask first, without holding the slot: a password dialog can wait long.
+-        self.authority
+-            .check(sender, op.action())
+-            .await
+-            .map_err(|d| match d {
+-                Denied::NotAuthorized => Error::NotAllowed("not authorized".into()),
+-                Denied::Unreachable(why) => Error::NotAllowed(why),
+-            })?;
+-        {
+-            let mut slot = self.current.lock().unwrap();
+-            if slot.is_some() {
+-                return Err(Error::Busy);
+-            }
+-            *slot = Some(op);
+-        }
+-        notify.changed(Some(op)).await;
+-        let result = self.work(op).await;
+-        *self.current.lock().unwrap() = None;
+-        notify.changed(None).await;
+-        result
++        Ok("xyzzy".into()) /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     async fn work(&self, op: Operation) -> Result<String, Error> {
+         if let Some(args) = op.work() {
+             let out = self.exec(args).await?;
+             if !out.success {
+                 return Err(Error::Failed(tail(&out)));
+             }
