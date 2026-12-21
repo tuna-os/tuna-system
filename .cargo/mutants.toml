@@ -1,0 +1,14 @@
+# Test the headless data logic and helper engine; D-Bus and executable wiring
+# need integration tests, and the GTK app needs a display.
+examine_globs = [
+    "crates/core/src/bootc.rs",
+    "crates/core/src/facts.rs",
+    "crates/core/src/model.rs",
+    "crates/core/src/osrelease.rs",
+    "crates/core/src/sysinfo.rs",
+    "crates/core/src/text.rs",
+    "crates/helper/src/engine.rs",
+]
+
+# Blank/comment lines are also rejected by the later syntax/key checks.
+exclude_re = ['osrelease.rs:19:32: replace \|\| with && in OsRelease::parse']

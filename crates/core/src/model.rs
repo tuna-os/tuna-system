@@ -38,7 +38,7 @@ impl Version {
     /// The first twelve characters of the fingerprint, without `sha256:`.
     pub fn short_digest(&self) -> &str {
         let d = self.digest.strip_prefix("sha256:").unwrap_or(&self.digest);
-        &d[..d.len().min(12)]
+        d.char_indices().nth(12).map_or(d, |(index, _)| &d[..index])
     }
 }
 
