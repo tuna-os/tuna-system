@@ -31,7 +31,7 @@ Refer to [docs/SYSTEM-GUI.md in tunaOS](https://github.com/tuna-os/tunaOS/blob/m
 
 ![The Updates page](docs/screenshots/updates.png)
 
-The pictures are from CI run 50805200000 (the `screenshots` artifact), drawn against the scripted test helper.
+The pictures are from CI run 46310539136 (the `screenshots` artifact), drawn against the scripted test helper.
 
 ## How it works
 
