@@ -1,0 +1,10 @@
+NAME="Bonito"
+PRETTY_NAME="Bonito"
+VERSION_CODENAME="bonito"
+VARIANT="Bonito gnome"
+VARIANT_ID="bonito"
+IMAGE_ID="bonito"
+IMAGE_VERSION="gnome-3f2a91c"
+BUILD_ID="3f2a91c"
+ID=fedora
+VERSION_ID=44
