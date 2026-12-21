@@ -26,8 +26,8 @@ fuzz:
         mkdir -p "$tmpdir/osrelease" "$tmpdir/bootc_host" && \
         cp fuzz/corpus/osrelease/* "$tmpdir/osrelease/" && \
         cp fuzz/corpus/bootc_host/*.json "$tmpdir/bootc_host/" && \
-        cargo fuzz run osrelease "$tmpdir/osrelease" -- -max_total_time=60 && \
-        cargo fuzz run bootc_host "$tmpdir/bootc_host" -- -max_total_time=60
+        cargo +nightly fuzz run osrelease "$tmpdir/osrelease" -- -max_total_time=60 && \
+        cargo +nightly fuzz run bootc_host "$tmpdir/bootc_host" -- -max_total_time=60
 
 # Mutation testing for the headless core and helper crates.
 mutants:
