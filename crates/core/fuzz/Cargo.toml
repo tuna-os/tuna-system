@@ -1,0 +1,29 @@
+[package]
+name = "tuna-system-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+tuna-system-core = { path = ".." }
+
+[[bin]]
+name = "osrelease"
+path = "fuzz_targets/osrelease.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bootc_host"
+path = "fuzz_targets/bootc_host.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

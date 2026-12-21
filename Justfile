@@ -20,6 +20,15 @@ lint:
 test:
     cargo test --workspace --features tuna-system-helper/mock
 
+# Fuzz both external-input parsers for a bounded run.
+fuzz:
+    cd crates/core && tmpdir=$(mktemp -d) && trap 'rm -rf "$tmpdir"' EXIT && \
+        mkdir -p "$tmpdir/osrelease" "$tmpdir/bootc_host" && \
+        cp fuzz/corpus/osrelease/* "$tmpdir/osrelease/" && \
+        cp fuzz/corpus/bootc_host/*.json "$tmpdir/bootc_host/" && \
+        cargo fuzz run osrelease "$tmpdir/osrelease" -- -max_total_time=60 && \
+        cargo fuzz run bootc_host "$tmpdir/bootc_host" -- -max_total_time=60
+
 # Mutation testing for the headless core and helper crates.
 mutants:
     cargo mutants -p tuna-system-core -p tuna-system-helper
