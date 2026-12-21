@@ -32,6 +32,8 @@ pub struct Story {
     stage: Mutex<(Stage, bool)>,
     /// `true`: the check fails once, the way an offline computer does.
     pub offline: bool,
+    /// `true`: reading the initial status fails.
+    pub status_failure: bool,
     /// `true`: there is no earlier version.
     pub no_previous: bool,
     /// `true`: bootc is missing.
@@ -43,6 +45,7 @@ impl Story {
         Story {
             stage: Mutex::new((Stage::Fresh, false)),
             offline: false,
+            status_failure: false,
             no_previous: false,
             no_bootc: false,
         }
@@ -105,6 +108,11 @@ impl Bootc for Story {
             })
         };
         match args {
+            ["status", ..] if self.status_failure => Ok(Output {
+                success: false,
+                stdout: String::new(),
+                stderr: "unable to read system status".into(),
+            }),
             ["status", ..] => ok(self.status()),
             ["upgrade", "--check"] if self.offline => Ok(Output {
                 success: false,
@@ -167,5 +175,12 @@ mod tests {
         assert!(matches!(m.update, UpdateState::Available(_)));
         s.run(&["rollback"]).await.unwrap();
         assert!(matches!(state(&s).await.previous, GoBack::Available(_)));
+    }
+
+    #[tokio::test]
+    async fn status_failure_is_scripted() {
+        let mut s = Story::new();
+        s.status_failure = true;
+        assert!(!s.run(&["status"]).await.unwrap().success);
     }
 }

@@ -17,6 +17,8 @@ pub enum Scenario {
     Happy,
     /// The check fails because the computer is offline.
     Offline,
+    /// The initial status call fails.
+    StatusFailure,
     /// A computer with no image tools.
     NotImage,
     /// A new install: nothing to go back to.
@@ -28,6 +30,7 @@ impl Scenario {
         Some(match name {
             "happy" => Scenario::Happy,
             "offline" => Scenario::Offline,
+            "status-failure" => Scenario::StatusFailure,
             "not-image" => Scenario::NotImage,
             "no-previous" => Scenario::NoPrevious,
             _ => return None,
@@ -77,7 +80,7 @@ pub fn run(ctl: Rc<Controller>, dir: PathBuf, scenario: Scenario) {
         let _ = std::fs::create_dir_all(&dir);
         // The first look and the automatic check end.
         pause(300).await;
-        until(|| ctl.has_state() && !ctl.is_busy()).await;
+        until(|| (ctl.has_state() || ctl.has_failure()) && !ctl.is_busy()).await;
         pause(500).await;
         match scenario {
             Scenario::Happy => happy(&ctl, &dir).await,
@@ -85,6 +88,20 @@ pub fn run(ctl: Rc<Controller>, dir: PathBuf, scenario: Scenario) {
                 ctl.show_page(Page::Updates);
                 pause(500).await;
                 shoot(&ctl, &dir, "offline-updates");
+            }
+            Scenario::StatusFailure => {
+                assert_inactive_stack_banner_is_ignored();
+                assert!(has_revealed_banner(ctl.window.upcast_ref()));
+                assert!(has_icon(ctl.window.upcast_ref(), "dialog-error-symbolic"));
+                shoot(&ctl, &dir, "status-failure-overview");
+                ctl.show_page(Page::Updates);
+                pause(500).await;
+                assert!(has_revealed_banner(ctl.window.upcast_ref()));
+                shoot(&ctl, &dir, "status-failure-updates");
+                ctl.show_page(Page::GoBack);
+                pause(500).await;
+                assert!(has_revealed_banner(ctl.window.upcast_ref()));
+                shoot(&ctl, &dir, "status-failure-go-back");
             }
             Scenario::NotImage => {
                 shoot(&ctl, &dir, "not-image-overview");
@@ -112,6 +129,61 @@ pub fn run(ctl: Rc<Controller>, dir: PathBuf, scenario: Scenario) {
         eprintln!("screenshots: the story took too long");
         std::process::exit(3);
     });
+}
+
+fn has_revealed_banner(widget: &gtk::Widget) -> bool {
+    if let Some(banner) = widget.downcast_ref::<adw::Banner>()
+        && banner.is_revealed()
+    {
+        return true;
+    }
+    if let Some(stack) = widget.downcast_ref::<gtk::Stack>() {
+        return stack
+            .visible_child()
+            .is_some_and(|child| has_revealed_banner(&child));
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if has_revealed_banner(&current) {
+            return true;
+        }
+        child = current.next_sibling();
+    }
+    false
+}
+
+fn assert_inactive_stack_banner_is_ignored() {
+    let stack = gtk::Stack::new();
+    let overview = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let updates = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let banner = adw::Banner::builder().build();
+    banner.set_revealed(true);
+    updates.append(&banner);
+    stack.add_named(&overview, Some("overview"));
+    stack.add_named(&updates, Some("updates"));
+    stack.set_visible_child_name("overview");
+    assert!(!has_revealed_banner(stack.upcast_ref()));
+}
+
+fn has_icon(widget: &gtk::Widget, icon_name: &str) -> bool {
+    if let Some(image) = widget.downcast_ref::<gtk::Image>()
+        && image.icon_name().as_deref() == Some(icon_name)
+    {
+        return true;
+    }
+    if let Some(stack) = widget.downcast_ref::<gtk::Stack>() {
+        return stack
+            .visible_child()
+            .is_some_and(|child| has_icon(&child, icon_name));
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if has_icon(&current, icon_name) {
+            return true;
+        }
+        child = current.next_sibling();
+    }
+    false
 }
 
 async fn happy(ctl: &Rc<Controller>, dir: &Path) {
