@@ -1,5 +1,5 @@
-//! `tuna-system-mock-helper [--offline] [--no-previous] [--no-bootc]`: the
-//! helper's interface on the session bus, with a scripted system behind it.
+//! `tuna-system-mock-helper [--offline] [--status-failure] [--no-previous] [--no-bootc]`:
+//! the helper's interface on the session bus, with a scripted system behind it.
 
 use std::sync::Arc;
 
@@ -14,6 +14,7 @@ async fn main() -> zbus::Result<()> {
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--offline" => story.offline = true,
+            "--status-failure" => story.status_failure = true,
             "--no-previous" => story.no_previous = true,
             "--no-bootc" => story.no_bootc = true,
             other => {

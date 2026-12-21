@@ -110,6 +110,7 @@ pub struct Controller {
     overview: OverviewPage,
     updates: UpdatesPage,
     go_back: GoBackPage,
+    banner: adw::Banner,
     model: RefCell<Model>,
     facts: Facts,
 }
@@ -129,7 +130,6 @@ struct OverviewPage {
 
 struct UpdatesPage {
     root: adw::ToolbarView,
-    banner: adw::Banner,
     status: adw::StatusPage,
     spinner: gtk::Spinner,
     primary: gtk::Button,
@@ -257,13 +257,10 @@ impl UpdatesPage {
             .vexpand(true)
             .child(&buttons)
             .build();
-        let banner = adw::Banner::builder().button_label("Details").build();
         let root = adw::ToolbarView::new();
-        root.add_top_bar(&banner);
         root.set_content(Some(&status));
         UpdatesPage {
             root,
-            banner,
             status,
             spinner,
             primary,
@@ -302,6 +299,7 @@ impl Controller {
 
         let stack = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
+            .vexpand(true)
             .build();
         stack.add_named(&overview.root, Some(Page::Overview.id()));
         stack.add_named(&updates.root, Some(Page::Updates.id()));
@@ -336,7 +334,11 @@ impl Controller {
         content_header.set_title_widget(Some(&content_title));
         let content_view = adw::ToolbarView::new();
         content_view.add_top_bar(&content_header);
-        content_view.set_content(Some(&stack));
+        let banner = adw::Banner::builder().button_label("Details").build();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&banner);
+        content.append(&stack);
+        content_view.set_content(Some(&content));
         let content_page = adw::NavigationPage::new(&content_view, Page::Overview.title());
 
         let split = adw::NavigationSplitView::new();
@@ -375,6 +377,7 @@ impl Controller {
             overview,
             updates,
             go_back,
+            banner,
             model: RefCell::new(Model::default()),
             facts: Facts::read(),
         });
@@ -413,8 +416,7 @@ impl Controller {
         let me = self.clone();
         self.updates.secondary.connect_clicked(move |_| me.check());
         let me = self.clone();
-        self.updates
-            .banner
+        self.banner
             .connect_button_clicked(move |_| me.show_details());
 
         let me = self.clone();
@@ -678,6 +680,13 @@ impl Controller {
     /// Draws every page from the model.
     pub fn render(&self) {
         let m = self.model.borrow();
+        match &m.failure {
+            Some((failure, _)) => {
+                self.banner.set_title(&text::failure(*failure).body);
+                self.banner.set_revealed(true);
+            }
+            None => self.banner.set_revealed(false),
+        }
         self.render_overview(&m);
         self.render_updates(&m);
         self.render_go_back(&m);
@@ -687,6 +696,10 @@ impl Controller {
         let p = &self.overview;
         let os_name = self.facts.os.display_name().unwrap_or("This computer");
         let (icon, title, body) = match (&m.state, m.busy) {
+            (None, _) if let Some((failure, _)) = &m.failure => {
+                let msg = text::failure(*failure);
+                ("dialog-error-symbolic", msg.title, msg.body)
+            }
             (None, _) => (
                 "content-loading-symbolic",
                 "Looking at your system…".to_string(),
@@ -745,14 +758,6 @@ impl Controller {
 
     fn render_updates(&self, m: &Model) {
         let p = &self.updates;
-        match &m.failure {
-            Some((failure, _)) => {
-                p.banner.set_title(&text::failure(*failure).body);
-                p.banner.set_revealed(true);
-            }
-            None => p.banner.set_revealed(false),
-        }
-
         let working = match m.busy {
             Some(Busy::Checking) => Some("Checking for updates…"),
             Some(Busy::Installing) => Some("Installing the update…"),
@@ -867,6 +872,10 @@ impl Controller {
 
     pub fn has_state(&self) -> bool {
         self.model.borrow().state.is_some()
+    }
+
+    pub fn has_failure(&self) -> bool {
+        self.model.borrow().failure.is_some()
     }
 
     pub fn update_button(&self) -> gtk::Button {

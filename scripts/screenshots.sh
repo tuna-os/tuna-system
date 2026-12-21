@@ -29,7 +29,7 @@ export XDG_DATA_DIRS="$root/data/icons:${XDG_DATA_DIRS:-/usr/local/share:/usr/sh
 export LC_ALL=C.UTF-8
 export TUNA_SYSTEM_ROOT="$root/tests/fixtures/root-bonito" XDG_CURRENT_DESKTOP=GNOME
 
-for spec in "happy" "offline --offline" "not-image --no-bootc" "no-previous --no-previous"; do
+for spec in "happy" "offline --offline" "status-failure --status-failure" "not-image --no-bootc" "no-previous --no-previous"; do
 	# shellcheck disable=SC2086
 	set -- $spec
 	scenario="$1"

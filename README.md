@@ -24,6 +24,8 @@ Never post account credentials or API keys in issues or pull requests.
 | Updates | Check for an update. Download and install it. Restart to finish. |
 | Go back | Start the previous version at the next restart. Undo that before you restart. |
 
+Failure screens are unproven (not run). The error banner should stay visible above any page, and Overview should show a failure if the first status check fails.
+
 We designed the pages for disk protection (recovery key, TPM, Secure Boot). They are not built yet.
 Refer to [docs/SYSTEM-GUI.md in tunaOS](https://github.com/tuna-os/tunaOS/blob/main/docs/SYSTEM-GUI.md) for the design and the reasons.
 
