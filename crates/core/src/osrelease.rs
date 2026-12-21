@@ -97,6 +97,28 @@ fn unquote(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    struct TempRoot(PathBuf);
+
+    impl TempRoot {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "tuna-system-osrelease-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn reads_quoted_and_bare_values() {
@@ -125,8 +147,55 @@ mod tests {
     }
 
     #[test]
+    fn ignores_blank_comment_and_invalid_key_lines() {
+        let osr = OsRelease::parse("\n  # comment\n=value\nBAD KEY=value\nNAME=Tuna\n");
+        assert_eq!(osr.get(""), None);
+        assert_eq!(osr.get("BAD KEY"), None);
+        assert_eq!(osr.get("NAME"), Some("Tuna"));
+    }
+
+    #[test]
     fn empty_value_counts_as_missing() {
         let osr = OsRelease::parse("PRETTY_NAME=\"\"\nNAME=Tuna\n");
         assert_eq!(osr.display_name(), Some("Tuna"));
+    }
+
+    #[test]
+    fn leaves_unclosed_quotes_unchanged() {
+        let osr = OsRelease::parse("SINGLE='open\nDOUBLE=\"open\n");
+        assert_eq!(osr.get("SINGLE"), Some("'open"));
+        assert_eq!(osr.get("DOUBLE"), Some("\"open"));
+    }
+
+    #[test]
+    fn reads_the_host_copy_before_the_system_copy() {
+        let root = TempRoot::new();
+        let host_path = root.0.join("run/host/os-release");
+        let system_path = root.0.join("etc/os-release");
+        std::fs::create_dir_all(host_path.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(system_path.parent().unwrap()).unwrap();
+        std::fs::write(&host_path, "NAME=Host\n").unwrap();
+        std::fs::write(&system_path, "NAME=Runtime\n").unwrap();
+
+        let osr = OsRelease::read_host(&root.0);
+        assert_eq!(osr.display_name(), Some("Host"));
+    }
+
+    #[test]
+    fn falls_back_to_system_os_release_locations() {
+        let root = TempRoot::new();
+        let etc_path = root.0.join("etc/os-release");
+        std::fs::create_dir_all(etc_path.parent().unwrap()).unwrap();
+        std::fs::write(&etc_path, "NAME=System\n").unwrap();
+        assert_eq!(OsRelease::read_host(&root.0).display_name(), Some("System"));
+
+        std::fs::remove_file(&etc_path).unwrap();
+        let usr_lib_path = root.0.join("usr/lib/os-release");
+        std::fs::create_dir_all(usr_lib_path.parent().unwrap()).unwrap();
+        std::fs::write(&usr_lib_path, "NAME=Library\n").unwrap();
+        assert_eq!(
+            OsRelease::read_host(&root.0).display_name(),
+            Some("Library")
+        );
     }
 }

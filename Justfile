@@ -20,6 +20,10 @@ lint:
 test:
     cargo test --workspace --features tuna-system-helper/mock
 
+# Mutation testing for the headless core and helper crates.
+mutants:
+    cargo mutants -p tuna-system-core -p tuna-system-helper
+
 # Files that the system reads: desktop entry, metainfo, D-Bus and polkit policy.
 data-check:
     desktop-file-validate data/org.tunaos.System.desktop

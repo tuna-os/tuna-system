@@ -153,7 +153,14 @@ mod tests {
         assert!(text.contains("System: Bonito\n"));
         assert!(text.contains("Edition: Bonito gnome\n"));
         assert!(text.contains("Running version: "));
+        assert!(text.contains("Update: ready"));
         assert!(text.contains("Update: ready, restart to finish"));
+        assert!(text.contains("44.20261129.0"));
+        assert!(text.contains("Previous version: kept"));
+        assert!(text.contains("44.20261120.0"));
+        assert!(text.contains(
+            "Image fingerprint: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ));
         assert!(text.contains("Secure Boot: on\n"));
         assert!(text.contains("TPM chip: found, version 2.0\n"));
         assert!(!text.contains("/home/"));

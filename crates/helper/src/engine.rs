@@ -194,6 +194,7 @@ mod tests {
         calls: Arc<StdMutex<Vec<Vec<String>>>>,
         fail_on: Option<&'static str>,
         missing: bool,
+        io_error: Option<std::io::ErrorKind>,
         status: String,
         gate: Option<Arc<tokio::sync::Notify>>,
     }
@@ -204,6 +205,9 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(args.iter().map(|s| s.to_string()).collect());
+            if let Some(kind) = self.io_error {
+                return Err(std::io::Error::new(kind, "injected I/O error"));
+            }
             if self.missing {
                 return Err(std::io::ErrorKind::NotFound.into());
             }
@@ -244,6 +248,7 @@ mod tests {
                 calls: calls.clone(),
                 fail_on: None,
                 missing: false,
+                io_error: None,
                 status: status_text(),
                 gate: None,
             },
@@ -261,16 +266,17 @@ mod tests {
 
     #[tokio::test]
     async fn each_operation_runs_fixed_arguments_then_reads_status() {
-        for (op, first) in [
-            (Operation::Read, None),
-            (Operation::Check, Some("upgrade --check")),
-            (Operation::Install, Some("upgrade --quiet")),
-            (Operation::GoBack, Some("rollback")),
+        for (op, name, first) in [
+            (Operation::Read, "read", None),
+            (Operation::Check, "check", Some("upgrade --check")),
+            (Operation::Install, "install", Some("upgrade --quiet")),
+            (Operation::GoBack, "go-back", Some("rollback")),
         ] {
             let (s, calls) = script();
             let e = engine(Ok(()), s);
             let text = e.run(":1.5", op, &()).await.unwrap();
             assert!(text.contains("org.containers.bootc/v1"));
+            assert_eq!(op.name(), name);
             let mut want: Vec<String> = first.iter().map(|s| s.to_string()).collect();
             want.push("status --format=json --format-version=1".into());
             assert_eq!(args(&calls), want, "{op:?}");
@@ -342,6 +348,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_status_failure_after_work_returns_its_message() {
+        let (mut s, calls) = script();
+        s.fail_on = Some("status");
+        let e = engine(Ok(()), s);
+        assert!(matches!(
+            e.run(":1.5", Operation::Check, &()).await,
+            Err(Error::Failed(msg)) if msg.contains("registry unreachable")
+        ));
+        assert_eq!(
+            args(&calls),
+            ["upgrade --check", "status --format=json --format-version=1"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_non_not_found_io_error_is_failed() {
+        let (mut s, _) = script();
+        s.io_error = Some(std::io::ErrorKind::PermissionDenied);
+        let e = engine(Ok(()), s);
+        assert!(matches!(
+            e.run(":1.5", Operation::Read, &()).await,
+            Err(Error::Failed(msg)) if msg.contains("injected I/O error")
+        ));
+    }
+
+    #[tokio::test]
+    async fn notifier_hears_when_an_operation_starts_and_finishes() {
+        struct RecordingNotifier(Arc<StdMutex<Vec<Option<Operation>>>>);
+        #[async_trait]
+        impl Notifier for RecordingNotifier {
+            async fn changed(&self, current: Option<Operation>) {
+                self.0.lock().unwrap().push(current);
+            }
+        }
+
+        let changes = Arc::new(StdMutex::new(Vec::new()));
+        let notifier = RecordingNotifier(changes.clone());
+        let (s, _) = script();
+        let e = engine(Ok(()), s);
+        e.run(":1.5", Operation::Check, &notifier).await.unwrap();
+
+        assert_eq!(*changes.lock().unwrap(), [Some(Operation::Check), None]);
+        assert_eq!(e.current(), None);
+    }
+
+    #[tokio::test]
     async fn no_bootc_means_not_an_image_system() {
         let (mut s, _) = script();
         s.missing = true;
@@ -374,9 +426,13 @@ mod tests {
             tokio::spawn(async move { e.run(":1.5", Operation::Install, &()).await })
         };
         // Wait until the first call holds the slot.
-        while e.current().is_none() {
-            tokio::task::yield_now().await;
-        }
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while e.current().is_none() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the first call should hold the work slot");
         assert_eq!(e.current(), Some(Operation::Install));
         assert_eq!(
             e.run(":1.6", Operation::GoBack, &()).await,
@@ -402,5 +458,15 @@ mod tests {
         let t = tail(&out);
         assert!(t.len() <= 1500 + 1);
         assert!(t.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn whitespace_only_stderr_uses_stdout_for_the_error() {
+        let out = Output {
+            success: false,
+            stdout: "useful output\n".into(),
+            stderr: " \t\n".into(),
+        };
+        assert_eq!(tail(&out), "useful output");
     }
 }

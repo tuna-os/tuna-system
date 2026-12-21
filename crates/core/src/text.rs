@@ -180,6 +180,39 @@ mod tests {
     use super::*;
     use crate::bootc::BootcHost;
 
+    #[test]
+    fn dates_versions_and_capitalization_are_formatted() {
+        let date = DateTime::parse_from_rfc3339("2026-11-29T03:10:02Z").unwrap();
+        assert_eq!(plain_date(&date), "29 November 2026");
+
+        let version = Version {
+            version: Some("44.1".into()),
+            built: None,
+            digest: "sha256:abc".into(),
+            reference: None,
+            architecture: None,
+        };
+        assert_eq!(version_label(&version), "version 44.1");
+        let version = Version {
+            version: None,
+            built: Some(date),
+            digest: String::new(),
+            reference: None,
+            architecture: None,
+        };
+        assert!(version_label(&version).starts_with("the version from "));
+        let version = Version {
+            version: None,
+            built: None,
+            digest: String::new(),
+            reference: None,
+            architecture: None,
+        };
+        assert_eq!(version_label(&version), "this version");
+        assert_eq!(capitalize("tuna"), "Tuna");
+        assert_eq!(capitalize(""), "");
+    }
+
     /// Words that only an administrator knows. None may reach the screen.
     const JARGON: &[&str] = &[
         "bootc",

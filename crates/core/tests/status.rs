@@ -85,6 +85,44 @@ fn a_staged_update_waits_for_a_restart() {
 }
 
 #[test]
+fn a_staged_download_only_update_is_still_available() {
+    let mut doc: serde_json::Value = serde_json::from_str(&fixture("update-staged.json")).unwrap();
+    doc["status"]["staged"]["downloadOnly"] = true.into();
+    let host = BootcHost::parse(&doc.to_string()).unwrap();
+
+    match SystemState::from_host(&host) {
+        SystemState::Managed(m) => match m.update {
+            UpdateState::Available(v) => {
+                assert_eq!(v.version.as_deref(), Some("44.20261129.0"));
+            }
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn short_digest_handles_short_non_sha_and_multibyte_values() {
+    let version = |digest: &str| tuna_system_core::Version {
+        version: None,
+        built: None,
+        digest: digest.to_string(),
+        reference: None,
+        architecture: None,
+    };
+
+    assert_eq!(version("sha256:abc").short_digest(), "abc");
+    assert_eq!(
+        version("not-a-sha256-prefix-123").short_digest(),
+        "not-a-sha256"
+    );
+    assert_eq!(
+        version(&format!("sha256:a{}", "界".repeat(12))).short_digest(),
+        format!("a{}", "界".repeat(11))
+    );
+}
+
+#[test]
 fn a_queued_rollback() {
     let m = managed("rollback-queued.json");
     assert!(matches!(m.previous, GoBack::Queued(_)));
@@ -104,7 +142,16 @@ fn a_live_session_changes_nothing() {
 #[test]
 fn real_output_of_a_machine_that_is_not_booted_from_an_image() {
     // Captured from bootc 1.17.1 in a container.
-    assert_eq!(state("not-booted.json"), SystemState::NotImage);
+    let text = fixture("not-booted.json");
+    let host = BootcHost::parse(&text).unwrap();
+    assert!(!host.is_bootc_system());
+    assert_eq!(SystemState::from_host(&host), SystemState::NotImage);
+}
+
+#[test]
+fn a_booted_host_is_a_bootc_system() {
+    let host = BootcHost::parse(&fixture("up-to-date.json")).unwrap();
+    assert!(host.is_bootc_system());
 }
 
 #[test]

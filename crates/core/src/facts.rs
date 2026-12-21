@@ -123,6 +123,15 @@ mod tests {
     }
 
     #[test]
+    fn secure_boot_short_variable_is_unknown() {
+        let t = tree();
+        let var = t.path().join(SECURE_BOOT_VAR);
+        fs::create_dir_all(var.parent().unwrap()).unwrap();
+        fs::write(&var, [6, 0, 0, 0]).unwrap();
+        assert_eq!(secure_boot(t.path()), SecureBoot::Unknown);
+    }
+
+    #[test]
     fn tpm_versions() {
         let t = tree();
         assert_eq!(tpm(t.path()), Tpm::Missing);
@@ -132,5 +141,24 @@ mod tests {
         assert_eq!(tpm(t.path()), Tpm::Version2);
         fs::write(dir.join("tpm_version_major"), "1\n").unwrap();
         assert_eq!(tpm(t.path()), Tpm::Version12);
+    }
+
+    #[test]
+    fn tpm_without_a_version_file_is_version_2() {
+        let t = tree();
+        fs::create_dir_all(t.path().join("sys/class/tpm/tpm0")).unwrap();
+        assert_eq!(tpm(t.path()), Tpm::Version2);
+    }
+
+    #[test]
+    fn kernel_is_trimmed_and_empty_or_missing_values_are_absent() {
+        let t = tree();
+        let release = t.path().join("proc/sys/kernel/osrelease");
+        fs::create_dir_all(release.parent().unwrap()).unwrap();
+        assert_eq!(kernel(t.path()), None);
+        fs::write(&release, "6.17.9-test\n").unwrap();
+        assert_eq!(kernel(t.path()).as_deref(), Some("6.17.9-test"));
+        fs::write(&release, " \n").unwrap();
+        assert_eq!(kernel(t.path()), None);
     }
 }

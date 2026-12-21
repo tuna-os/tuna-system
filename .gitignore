@@ -12,6 +12,7 @@ builddir/
 dist/
 out/
 target/
+mutants.out/
 *.iso
 *.img
 
