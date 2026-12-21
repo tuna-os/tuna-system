@@ -24,14 +24,14 @@ Never post account credentials or API keys in issues or pull requests.
 | Updates | Check for an update. Download and install it. Restart to finish. |
 | Go back | Start the previous version at the next restart. Undo that before you restart. |
 
-Failure screens are unproven (not run). The error banner should stay visible above any page, and Overview should show a failure if the first status check fails.
+Failure screens are proven: the error banner appears on Overview, Updates and Go back when the first status check fails (CI run 50801821717).
 
 We designed the pages for disk protection (recovery key, TPM, Secure Boot). They are not built yet.
 Refer to [docs/SYSTEM-GUI.md in tunaOS](https://github.com/tuna-os/tunaOS/blob/main/docs/SYSTEM-GUI.md) for the design and the reasons.
 
 ![The Updates page](docs/screenshots/updates.png)
 
-The pictures are from CI run 46310539136 (the `screenshots` artifact), drawn against the scripted test helper.
+The pictures are from CI run 50801821717 (the `screenshots` artifact), drawn against the scripted test helper.
 
 ## How it works
 

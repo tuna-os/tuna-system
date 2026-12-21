@@ -90,6 +90,7 @@ pub fn run(ctl: Rc<Controller>, dir: PathBuf, scenario: Scenario) {
                 shoot(&ctl, &dir, "offline-updates");
             }
             Scenario::StatusFailure => {
+                assert_inactive_stack_banner_is_ignored();
                 assert!(has_revealed_banner(ctl.window.upcast_ref()));
                 assert!(has_icon(ctl.window.upcast_ref(), "dialog-error-symbolic"));
                 shoot(&ctl, &dir, "status-failure-overview");
@@ -136,6 +137,11 @@ fn has_revealed_banner(widget: &gtk::Widget) -> bool {
     {
         return true;
     }
+    if let Some(stack) = widget.downcast_ref::<gtk::Stack>() {
+        return stack
+            .visible_child()
+            .is_some_and(|child| has_revealed_banner(&child));
+    }
     let mut child = widget.first_child();
     while let Some(current) = child {
         if has_revealed_banner(&current) {
@@ -146,11 +152,29 @@ fn has_revealed_banner(widget: &gtk::Widget) -> bool {
     false
 }
 
+fn assert_inactive_stack_banner_is_ignored() {
+    let stack = gtk::Stack::new();
+    let overview = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let updates = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let banner = adw::Banner::builder().build();
+    banner.set_revealed(true);
+    updates.append(&banner);
+    stack.add_named(&overview, Some("overview"));
+    stack.add_named(&updates, Some("updates"));
+    stack.set_visible_child_name("overview");
+    assert!(!has_revealed_banner(stack.upcast_ref()));
+}
+
 fn has_icon(widget: &gtk::Widget, icon_name: &str) -> bool {
     if let Some(image) = widget.downcast_ref::<gtk::Image>()
         && image.icon_name().as_deref() == Some(icon_name)
     {
         return true;
+    }
+    if let Some(stack) = widget.downcast_ref::<gtk::Stack>() {
+        return stack
+            .visible_child()
+            .is_some_and(|child| has_icon(&child, icon_name));
     }
     let mut child = widget.first_child();
     while let Some(current) = child {
