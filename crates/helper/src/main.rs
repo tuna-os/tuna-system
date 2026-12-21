@@ -25,11 +25,95 @@ async fn main() -> zbus::Result<()> {
         .await?;
     bus.request_name(BUS_NAME).await?;
     // Quit after a minute with no call and no running operation.
+    wait_until_idle(&engine, &activity, IDLE).await;
+    Ok(())
+}
+
+async fn wait_until_idle(engine: &Engine, activity: &tokio::sync::Notify, idle: Duration) {
     loop {
-        match tokio::time::timeout(IDLE, activity.notified()).await {
+        match tokio::time::timeout(idle, activity.notified()).await {
             Ok(()) => {}
-            Err(_) if engine.current().is_none() => return Ok(()),
+            Err(_) if engine.current().is_none() && !engine.has_active_calls() => return,
             Err(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use std::sync::Arc;
+    use tuna_system_helper::authority::{Authority, Denied};
+    use tuna_system_helper::bootc::{Bootc, Output};
+    use tuna_system_helper::engine::Operation;
+
+    struct WaitingAuthority {
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl Authority for WaitingAuthority {
+        async fn check(&self, _sender: &str, _action: &str) -> Result<(), Denied> {
+            self.entered.notify_one();
+            self.release.notified().await;
+            Ok(())
+        }
+    }
+
+    struct FixedBootc(String);
+
+    #[async_trait]
+    impl Bootc for FixedBootc {
+        async fn run(&self, args: &[&str]) -> std::io::Result<Output> {
+            Ok(Output {
+                success: true,
+                stdout: if args[0] == "status" {
+                    self.0.clone()
+                } else {
+                    String::new()
+                },
+                stderr: String::new(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn idle_shutdown_waits_for_pending_authorization_then_exits() {
+        let authority = WaitingAuthority {
+            entered: Arc::new(tokio::sync::Notify::new()),
+            release: Arc::new(tokio::sync::Notify::new()),
+        };
+        let entered = authority.entered.clone();
+        let release = authority.release.clone();
+        let engine = Arc::new(Engine::new(
+            Box::new(authority),
+            Box::new(FixedBootc(
+                include_str!("../../../tests/fixtures/bootc/up-to-date.json").into(),
+            )),
+        ));
+        let call = {
+            let engine = engine.clone();
+            tokio::spawn(async move { engine.run(":1.5", Operation::Read, &()).await })
+        };
+        tokio::time::timeout(Duration::from_secs(1), entered.notified())
+            .await
+            .expect("authorization check should start");
+
+        let activity = tokio::sync::Notify::new();
+        activity.notify_one();
+        let idle_wait = wait_until_idle(&engine, &activity, Duration::from_millis(5));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), idle_wait)
+                .await
+                .is_err(),
+            "idle shutdown must wait while authorization is pending"
+        );
+
+        release.notify_one();
+        call.await.unwrap().unwrap();
+        activity.notify_one();
+        wait_until_idle(&engine, &activity, Duration::from_millis(5)).await;
     }
 }
