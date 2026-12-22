@@ -5,9 +5,14 @@
 //! stages it; going back queues the previous version. Nothing here touches
 //! the machine. Build it with `--features mock`.
 
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use async_trait::async_trait;
+
+use zbus::object_server::SignalEmitter;
+use zbus::zvariant::OwnedValue;
 
 use crate::authority::{Authority, Denied};
 use crate::bootc::{Bootc, Output};
@@ -40,6 +45,10 @@ pub struct Story {
     pub no_bootc: bool,
     /// `true`: a check finds nothing newer.
     pub up_to_date: bool,
+    /// `true`: installing the update fails.
+    pub install_failure: bool,
+    /// `true`: installing takes a few seconds more, time to close the window.
+    pub slow_install: bool,
 }
 
 impl Story {
@@ -51,6 +60,8 @@ impl Story {
             no_previous: false,
             no_bootc: false,
             up_to_date: false,
+            install_failure: false,
+            slow_install: false,
         }
     }
 
@@ -102,7 +113,10 @@ impl Bootc for Story {
         if self.no_bootc {
             return Err(std::io::ErrorKind::NotFound.into());
         }
-        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        if self.slow_install && args == ["upgrade", "--quiet"] {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
         let ok = |stdout: String| {
             Ok(Output {
                 success: true,
@@ -129,6 +143,11 @@ impl Bootc for Story {
                 }
                 ok(String::new())
             }
+            ["upgrade", "--quiet"] if self.install_failure => Ok(Output {
+                success: false,
+                stdout: String::new(),
+                stderr: "Error: Pulling: connection reset by peer\n".into(),
+            }),
             ["upgrade", "--quiet"] => {
                 self.stage.lock().unwrap().0 = Stage::Staged;
                 ok(String::new())
@@ -148,6 +167,86 @@ impl Bootc for Story {
                 stderr: format!("unexpected arguments: {args:?}"),
             }),
         }
+    }
+}
+
+/// A notification that is on the screen: its title and its action names.
+type Notice = (String, Vec<String>);
+
+/// A stand-in for the desktop's notification service. It keeps what the app
+/// sends, so that a test can look at it and press its buttons.
+#[derive(Default)]
+pub struct Notifications {
+    shown: BTreeMap<u32, Notice>,
+    last_id: u32,
+}
+
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl Notifications {
+    #[allow(clippy::too_many_arguments)] // The signature is the standard's.
+    fn notify(
+        &mut self,
+        _app_name: String,
+        replaces_id: u32,
+        _app_icon: String,
+        summary: String,
+        _body: String,
+        actions: Vec<String>,
+        _hints: HashMap<String, OwnedValue>,
+        _expire_timeout: i32,
+    ) -> u32 {
+        let id = if replaces_id == 0 {
+            self.last_id += 1;
+            self.last_id
+        } else {
+            replaces_id
+        };
+        // The list holds pairs: a name, then the label of its button.
+        let names = actions.into_iter().step_by(2).collect();
+        self.shown.insert(id, (summary, names));
+        id
+    }
+
+    fn close_notification(&mut self, id: u32) {
+        self.shown.remove(&id);
+    }
+
+    fn get_capabilities(&self) -> Vec<String> {
+        vec!["actions".into(), "body".into()]
+    }
+
+    fn get_server_information(&self) -> (String, String, String, String) {
+        let s = String::from;
+        (s("mock"), s("tunaos"), s("0"), s("1.2"))
+    }
+
+    #[zbus(signal)]
+    async fn action_invoked(
+        emitter: &SignalEmitter<'_>,
+        id: u32,
+        action_key: &str,
+    ) -> zbus::Result<()>;
+
+    /// Not in the standard, for tests: what is on the screen now.
+    fn test_shown(&self) -> Vec<Notice> {
+        self.shown.values().cloned().collect()
+    }
+
+    /// Not in the standard, for tests: presses the button with this action.
+    async fn test_press(
+        &mut self,
+        action: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let id = self
+            .shown
+            .iter()
+            .find(|(_, (_, names))| names.contains(&action))
+            .map(|(id, _)| *id)
+            .ok_or_else(|| zbus::fdo::Error::Failed(format!("no button {action}")))?;
+        self.shown.remove(&id);
+        Self::action_invoked(&emitter, id, &action).await?;
+        Ok(())
     }
 }
 
@@ -178,6 +277,15 @@ mod tests {
         assert!(matches!(m.update, UpdateState::Available(_)));
         s.run(&["rollback"]).await.unwrap();
         assert!(matches!(state(&s).await.previous, GoBack::Available(_)));
+    }
+
+    #[tokio::test]
+    async fn install_failure_is_scripted_and_leaves_the_update_waiting() {
+        let mut s = Story::new();
+        s.install_failure = true;
+        s.run(&["upgrade", "--check"]).await.unwrap();
+        assert!(!s.run(&["upgrade", "--quiet"]).await.unwrap().success);
+        assert!(matches!(state(&s).await.update, UpdateState::Available(_)));
     }
 
     #[tokio::test]
