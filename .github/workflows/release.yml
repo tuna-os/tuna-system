@@ -1,0 +1,175 @@
+name: Release
+
+# Builds the files of a release and, for a v* tag that the owner approved,
+# publishes them as a GitHub release:
+#
+#   TunaSystem-x86_64.tar.xz                  the app (bin/ and share/), built
+#                                             against org.gnome.Platform//51;
+#                                             what a FlatPark entry downloads
+#   tuna-system-helper-VERSION-ARCH.tar.gz    the root helper and its D-Bus,
+#                                             polkit and unit files, for images
+#   *.sha256                                  one checksum file for each
+#
+# It starts only by hand. The default is a dry run: it builds and checks the
+# same files, keeps them as a build artifact and publishes nothing. To publish,
+# the owner approves the version, someone pushes the tag, and starts this
+# workflow on that tag with dry_run off.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and check the files; publish nothing"
+        type: boolean
+        required: false
+        default: true
+
+# Never cancelled: a release with half its files is worse than two in a queue.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  APP_TARBALL: TunaSystem-x86_64.tar.xz
+
+jobs:
+  resolve:
+    name: Check the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the tag, Cargo.toml and the metainfo
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
+          metainfo="$(grep -o '<release version="[^"]*"' data/org.tunaos.System.metainfo.xml \
+            | head -n1 | sed 's/.*"\(.*\)"/\1/')"
+          echo "Cargo.toml: $version; metainfo: $metainfo; ref: $REF_TYPE $REF_NAME"
+          [[ "$version" == "$metainfo" ]] \
+            || { echo "::error::Cargo.toml and the metainfo name different versions."; exit 1; }
+          if [[ "$DRY_RUN" != "true" ]]; then
+            [[ "$REF_TYPE" == "tag" && "$REF_NAME" == "v$version" ]] \
+              || { echo "::error::Publish from the tag v$version."; exit 1; }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  app:
+    name: Build the app
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install flatpak and flatpak-builder
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq flatpak flatpak-builder
+          flatpak remote-add --if-not-exists --user flathub https://flathub.org/repo/flathub.flatpakrepo
+      - name: Build
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --force-clean \
+            build flatpak/org.tunaos.System.json
+      # Only bin/ and share/, under one top-level directory. The same commit
+      # gives the same archive: sorted, owned by root, with the commit's time.
+      - name: Pack the tarball
+        run: |
+          set -euo pipefail
+          mkdir -p stage/tuna-system out
+          cp -a build/files/bin build/files/share stage/tuna-system/
+          tar --sort=name --owner=0 --group=0 --numeric-owner \
+            --mtime="@$(git log -1 --format=%ct)" -C stage -cJf "out/$APP_TARBALL" tuna-system
+          (cd out && sha256sum "$APP_TARBALL" > "$APP_TARBALL.sha256")
+          tar -tJf "out/$APP_TARBALL"
+      # The program starts in the runtime that FlatPark uses. There is no
+      # display here, so it can only load its libraries and stop.
+      - name: Check the tarball
+        run: |
+          set -euo pipefail
+          for f in bin/tuna-system \
+                   share/applications/org.tunaos.System.desktop \
+                   share/metainfo/org.tunaos.System.metainfo.xml \
+                   share/icons/hicolor/scalable/apps/org.tunaos.System.svg; do
+            test -e "stage/tuna-system/$f" || { echo "::error::$f is missing"; exit 1; }
+          done
+          missing="$(flatpak run --user --filesystem="$PWD/stage:ro" --command=ldd \
+            org.gnome.Platform//51 "$PWD/stage/tuna-system/bin/tuna-system" | grep 'not found' || true)"
+          test -z "$missing" || { echo "::error::$missing"; exit 1; }
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-app
+          path: out
+          if-no-files-found: error
+
+  helper:
+    name: Build the helper (${{ matrix.arch }})
+    needs: resolve
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    container:
+      image: fedora:46
+    steps:
+      - name: Install tools
+        env:
+          TARGET: ${{ matrix.arch }}-unknown-linux-musl
+        run: |
+          dnf install -y --setopt=install_weak_deps=False rustup gcc git tar gzip
+          rustup-init -y --profile minimal --default-toolchain stable --target "$TARGET"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pack the helper
+        run: scripts/package-helper.sh out
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-helper-${{ matrix.arch }}
+          path: |
+            out/tuna-system-helper-*.tar.gz
+            out/tuna-system-helper-*.tar.gz.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [resolve, app, helper]
+    if: ${{ !inputs.dry_run && github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: files
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd files
+          sha256sum -c ./*.sha256
+          gh release create "$TAG" ./* --verify-tag --title "$TAG" \
+            --generate-notes --latest --repo "$GITHUB_REPOSITORY"

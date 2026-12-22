@@ -2,12 +2,15 @@
 //! picture of the window at each step. CI runs it under a virtual display and
 //! keeps the pictures; the pictures are how we check that the pages look right.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
+
+use tuna_system_core::text::{self, Failure};
 
 use crate::window::{Controller, Page};
 
@@ -27,6 +30,10 @@ pub enum Scenario {
     NotImage,
     /// A new install: nothing to go back to.
     NoPrevious,
+    /// The window is closed during an install, which then ends well.
+    Background,
+    /// The window is closed during an install, which then fails.
+    BackgroundFailure,
 }
 
 impl Scenario {
@@ -39,6 +46,8 @@ impl Scenario {
             "not-installed" => Scenario::NotInstalled,
             "not-image" => Scenario::NotImage,
             "no-previous" => Scenario::NoPrevious,
+            "background" => Scenario::Background,
+            "background-failure" => Scenario::BackgroundFailure,
             _ => return None,
         })
     }
@@ -83,6 +92,17 @@ fn shoot(ctl: &Controller, dir: &Path, name: &str) {
 }
 
 pub fn run(ctl: Rc<Controller>, dir: PathBuf, scenario: Scenario) {
+    // An app that quits in the middle of its story would look like a success.
+    let ended = Rc::new(Cell::new(false));
+    if let Some(app) = ctl.window.application() {
+        let ended = ended.clone();
+        app.connect_shutdown(move |_| {
+            if !ended.get() {
+                eprintln!("screenshots: the app quit before the story ended");
+                std::process::exit(4);
+            }
+        });
+    }
     glib::spawn_future_local(async move {
         let _ = std::fs::create_dir_all(&dir);
         // The first look and the automatic check end.
@@ -155,7 +175,10 @@ pub fn run(ctl: Rc<Controller>, dir: PathBuf, scenario: Scenario) {
                 pause(500).await;
                 shoot(&ctl, &dir, "no-previous-go-back");
             }
+            Scenario::Background => background(&ctl, &dir).await,
+            Scenario::BackgroundFailure => background_failure(&ctl, &dir).await,
         }
+        ended.set(true);
         // Quit the application. An open dialog would keep a plain window close
         // from ending the process.
         if let Some(app) = ctl.window.application() {
@@ -263,4 +286,106 @@ async fn happy(ctl: &Rc<Controller>, dir: &Path) {
     ctl.go_back_button().emit_clicked();
     pause(600).await;
     shoot(ctl, dir, "06-go-back-confirm");
+}
+
+const RESTART: &str = "app.restart";
+
+/// Calls the stand-in notification service of the test helper.
+async fn notifications(
+    app: &gtk::Application,
+    method: &str,
+    args: Option<glib::Variant>,
+) -> glib::Variant {
+    app.dbus_connection()
+        .expect("the app is on the session bus")
+        .call_future(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            method,
+            args.as_ref(),
+            None,
+            gio::DBusCallFlags::NONE,
+            5000,
+        )
+        .await
+        .expect("the test helper runs with --notifications")
+}
+
+/// The title and the action names of each notification on the screen.
+async fn shown(app: &gtk::Application) -> Vec<(String, Vec<String>)> {
+    notifications(app, "TestShown", None)
+        .await
+        .child_value(0)
+        .get()
+        .expect("a list of notifications")
+}
+
+/// Starts an install, closes the window and checks that the install goes on
+/// and that a notification says so.
+async fn install_and_close(ctl: &Controller, app: &gtk::Application) {
+    ctl.update_button().emit_clicked();
+    pause(300).await;
+    assert!(ctl.is_busy());
+    ctl.window.close();
+    pause(300).await;
+    assert!(!ctl.window.is_visible(), "the window closes");
+    assert!(ctl.is_busy(), "the install goes on");
+    let notices = shown(app).await;
+    assert_eq!(notices.len(), 1, "a notification says so");
+    assert!(!notices[0].1.iter().any(|a| a == RESTART));
+}
+
+async fn background(ctl: &Controller, dir: &Path) {
+    let app = ctl.window.application().expect("the window has an app");
+    install_and_close(ctl, &app).await;
+
+    // Opening the app again shows the same install, on both pages.
+    app.activate();
+    until(|| ctl.window.is_mapped()).await;
+    pause(500).await;
+    assert!(ctl.is_busy(), "the install still runs");
+    assert!(shown(&app).await.is_empty(), "the window says it now");
+    assert!(has_icon(
+        ctl.window.upcast_ref(),
+        "content-loading-symbolic"
+    ));
+    shoot(ctl, dir, "background-overview-installing");
+    ctl.show_page(Page::Updates);
+    pause(500).await;
+    assert!(!ctl.update_button().is_visible());
+    shoot(ctl, dir, "background-updates-installing");
+
+    // Closed again until the end: a notification offers the restart.
+    ctl.window.close();
+    until(|| !ctl.is_busy()).await;
+    pause(300).await;
+    assert!(!ctl.window.is_visible());
+    let notices = shown(&app).await;
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].1.iter().any(|a| a == RESTART));
+
+    // Its button opens the question. It never restarts without asking.
+    notifications(&app, "TestPress", Some((RESTART,).to_variant())).await;
+    until(|| ctl.window.is_mapped()).await;
+    pause(600).await;
+    assert!(ctl.window.visible_dialog().is_some());
+    shoot(ctl, dir, "background-restart");
+}
+
+async fn background_failure(ctl: &Controller, dir: &Path) {
+    let app = ctl.window.application().expect("the window has an app");
+    install_and_close(ctl, &app).await;
+    until(|| !ctl.is_busy()).await;
+    pause(300).await;
+    let notices = shown(&app).await;
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].0, text::failure(Failure::Update).title);
+    assert!(!notices[0].1.iter().any(|a| a == RESTART));
+
+    app.activate();
+    until(|| ctl.window.is_mapped()).await;
+    pause(500).await;
+    assert!(has_revealed_banner(ctl.window.upcast_ref()));
+    shoot(ctl, dir, "background-failure-overview");
 }

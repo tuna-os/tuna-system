@@ -5,6 +5,6 @@ Comment=See your version, check for updates and go back
 Exec=tuna-system
 Icon=org.tunaos.System
 Terminal=false
-Categories=System;Settings;
+Categories=GTK;System;
 Keywords=update;version;about;rollback;restart;recovery;
 StartupNotify=true
