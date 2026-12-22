@@ -25,7 +25,7 @@ run_scenario() { # scenario helper-flags...
 
 export -f run_scenario 2>/dev/null || true
 export GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1 ADW_DISABLE_PORTAL=1 GTK_USE_PORTAL=0
-export XDG_DATA_DIRS="$root/data/icons:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export XDG_DATA_DIRS="$root/data:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export LC_ALL=C.UTF-8
 export TUNA_SYSTEM_ROOT="$root/tests/fixtures/root-bonito" XDG_CURRENT_DESKTOP=GNOME
 
