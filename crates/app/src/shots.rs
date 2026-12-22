@@ -286,6 +286,23 @@ async fn happy(ctl: &Rc<Controller>, dir: &Path) {
     ctl.go_back_button().emit_clicked();
     pause(600).await;
     shoot(ctl, dir, "06-go-back-confirm");
+
+    // While going back waits for a restart, Overview says so and leads there.
+    if let Some(dialog) = ctl.window.visible_dialog() {
+        dialog.force_close();
+    }
+    ctl.show_page(Page::Overview);
+    let before = ctl.headline().title();
+    ctl.go_back_unasked();
+    pause(100).await;
+    until(|| !ctl.is_busy()).await;
+    pause(500).await;
+    assert_ne!(ctl.headline().title(), before);
+    shoot(ctl, dir, "07-overview-going-back");
+    ctl.headline().emit_by_name::<()>("activated", &[]);
+    pause(500).await;
+    assert!(ctl.go_back_button().is_mapped());
+    shoot(ctl, dir, "08-going-back");
 }
 
 const RESTART: &str = "app.restart";
