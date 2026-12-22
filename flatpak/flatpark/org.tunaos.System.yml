@@ -1,0 +1,51 @@
+id: org.tunaos.System
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+command: tuna-system
+separate-locales: false
+build-options:
+  no-debuginfo: true
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # The helper on a TunaOS image. It asks polkit about each of its four calls
+  # and takes no arguments from the app.
+  - --system-talk-name=org.tunaos.System1
+  # Restart, which has its own polkit check.
+  - --system-talk-name=org.freedesktop.login1
+modules:
+  - name: tuna-system
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 apply_extra.sh /app/bin/apply_extra
+      - install -Dm755 tuna-system-wrapper /app/bin/tuna-system
+      - install -Dm644 org.tunaos.System.desktop /app/share/applications/org.tunaos.System.desktop
+      - install -Dm644 org.tunaos.System.metainfo.xml /app/share/metainfo/org.tunaos.System.metainfo.xml
+      - install -Dm644 org.tunaos.System.svg /app/share/icons/hicolor/scalable/apps/org.tunaos.System.svg
+      - install -Dm644 org.tunaos.System-symbolic.svg /app/share/icons/hicolor/symbolic/apps/org.tunaos.System-symbolic.svg
+    sources:
+      # BEGIN MANAGED EXTRA-DATA
+      # Placeholders until a release exists.
+      - type: extra-data
+        filename: tuna-system.tar.xz
+        only-arches:
+          - x86_64
+        url: https://github.com/tuna-os/tuna-system/releases/download/v0.1.0/TunaSystem-x86_64.tar.xz
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+        size: 1
+      # END MANAGED EXTRA-DATA
+      - type: file
+        path: apply_extra.sh
+      - type: file
+        path: tuna-system-wrapper
+      - type: file
+        path: org.tunaos.System.desktop
+      - type: file
+        path: org.tunaos.System.metainfo.xml
+      - type: file
+        path: org.tunaos.System.svg
+      - type: file
+        path: org.tunaos.System-symbolic.svg

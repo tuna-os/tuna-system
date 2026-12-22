@@ -31,7 +31,7 @@ Refer to [docs/SYSTEM-GUI.md in tunaOS](https://github.com/tuna-os/tunaOS/blob/m
 
 ![The Updates page](docs/screenshots/updates.png)
 
-The pictures are from CI run 46310539136 (the `screenshots` artifact), drawn against the scripted test helper.
+The pictures are from CI run 51096237112 (the `screenshots` artifact), drawn against the scripted test helper.
 
 ## How it works
 
@@ -62,6 +62,11 @@ just demo           # opens the app against a scripted test helper
 The test helper, `tuna-system-mock-helper`, serves the same D-Bus interface on the session bus.
 It plays one story: up to date, update found, update installed, going back.
 It never touches your machine. Build it with `--features mock`.
+
+## Release
+
+`.github/workflows/release.yml` starts only by hand. By default it is a dry run: it builds and checks the app tarball and the helper files, and publishes nothing.
+To publish, the owner approves the version, then someone pushes its tag and starts the workflow on that tag with the dry run off.
 
 ## Files for an image
 
