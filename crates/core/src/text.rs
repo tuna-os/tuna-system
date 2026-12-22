@@ -130,6 +130,10 @@ pub fn go_back_done() -> Message {
 /// Said when a check or an update fails. `detail` is for the Details row only.
 pub fn failure(what: Failure) -> Message {
     match what {
+        Failure::Status => msg(
+            "Could not read your system",
+            "Try again. If this stays, ask for help and copy the system information.",
+        ),
         Failure::Check => msg(
             "Could not check for updates",
             "Make sure that you are online, then try again.",
@@ -141,6 +145,10 @@ pub fn failure(what: Failure) -> Message {
         Failure::GoBack => msg(
             "Could not go back",
             "Your computer is unchanged and still works. Try again, or ask for help.",
+        ),
+        Failure::Restart => msg(
+            "Could not restart",
+            "Restart from the power menu of your desktop to finish the change.",
         ),
         Failure::Busy => msg(
             "Your computer is busy with an update",
@@ -159,9 +167,11 @@ pub fn failure(what: Failure) -> Message {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
+    Status,
     Check,
     Update,
     GoBack,
+    Restart,
     Busy,
     NotAllowed,
     NoHelper,
@@ -275,9 +285,11 @@ mod tests {
             all.push(m.body);
         }
         for f in [
+            Failure::Status,
             Failure::Check,
             Failure::Update,
             Failure::GoBack,
+            Failure::Restart,
             Failure::Busy,
             Failure::NotAllowed,
             Failure::NoHelper,

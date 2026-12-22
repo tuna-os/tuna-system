@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           n=$(find out/screenshots -name '*.png' -size +10k | wc -l)
           echo "$n pictures"
-          test "$n" -ge 11
+          test "$n" -ge 13
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

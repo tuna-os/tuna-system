@@ -13,7 +13,8 @@ use crate::text::plain_date;
 pub struct SystemInfo<'a> {
     pub app_version: &'a str,
     pub os: &'a OsRelease,
-    pub state: &'a SystemState,
+    /// `None`: the state could not be read.
+    pub state: Option<&'a SystemState>,
     pub kernel: Option<&'a str>,
     pub desktop: Option<&'a str>,
     pub secure_boot: SecureBoot,
@@ -29,7 +30,7 @@ impl SystemInfo<'_> {
             line(&mut out, "Edition", Some(variant));
         }
         match self.state {
-            SystemState::Managed(m) => {
+            Some(SystemState::Managed(m)) => {
                 version_lines(&mut out, "Running", &m.running);
                 line(&mut out, "Update", Some(&update_line(&m.update)));
                 line(
@@ -45,12 +46,16 @@ impl SystemInfo<'_> {
                     );
                 }
             }
-            SystemState::LiveSession => {
+            Some(SystemState::LiveSession) => {
                 line(&mut out, "Mode", Some("live session (nothing installed)"));
                 line(&mut out, "Version", self.os.display_version());
             }
-            SystemState::NotImage => {
+            Some(SystemState::NotImage) => {
                 line(&mut out, "Mode", Some("not a system image installation"));
+                line(&mut out, "Version", self.os.display_version());
+            }
+            None => {
+                line(&mut out, "Mode", None);
                 line(&mut out, "Version", self.os.display_version());
             }
         }
@@ -143,7 +148,7 @@ mod tests {
         let text = SystemInfo {
             app_version: "0.1.0",
             os: &os,
-            state: &state,
+            state: Some(&state),
             kernel: Some("6.17.9"),
             desktop: Some("GNOME"),
             secure_boot: SecureBoot::On,
@@ -165,5 +170,24 @@ mod tests {
         assert!(text.contains("TPM chip: found, version 2.0\n"));
         assert!(!text.contains("/home/"));
         assert!(!text.to_lowercase().contains("hostname"));
+    }
+
+    /// The text that a person sends when the app cannot read the system must
+    /// not claim that this is not an image system.
+    #[test]
+    fn an_unread_state_is_not_known() {
+        let os = OsRelease::parse("PRETTY_NAME=\"Bonito\"\nVERSION_ID=44\n");
+        let text = SystemInfo {
+            app_version: "0.1.0",
+            os: &os,
+            state: None,
+            kernel: None,
+            desktop: None,
+            secure_boot: SecureBoot::Unknown,
+            tpm: Tpm::Missing,
+        }
+        .to_text();
+        assert!(text.contains("Mode: not known\n"));
+        assert!(text.contains("Version: 44\n"));
     }
 }

@@ -42,7 +42,8 @@ impl Call {
     /// What a failure of this call means to a person.
     fn failure(self) -> Failure {
         match self {
-            Call::GetStatus | Call::CheckForUpdate => Failure::Check,
+            Call::GetStatus => Failure::Status,
+            Call::CheckForUpdate => Failure::Check,
             Call::InstallUpdate => Failure::Update,
             Call::GoBack => Failure::GoBack,
         }

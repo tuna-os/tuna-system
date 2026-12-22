@@ -15,6 +15,8 @@ use crate::window::{Controller, Page};
 pub enum Scenario {
     /// Up to date, then an update is found, installed and a rollback is made.
     Happy,
+    /// The check finds nothing newer: what most people see most of the time.
+    UpToDate,
     /// The check fails because the computer is offline.
     Offline,
     /// The initial status call fails.
@@ -29,6 +31,7 @@ impl Scenario {
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "happy" => Scenario::Happy,
+            "up-to-date" => Scenario::UpToDate,
             "offline" => Scenario::Offline,
             "status-failure" => Scenario::StatusFailure,
             "not-image" => Scenario::NotImage,
@@ -55,6 +58,7 @@ async fn until(done: impl Fn() -> bool) -> bool {
 
 fn shoot(ctl: &Controller, dir: &Path, name: &str) {
     let win = &ctl.window;
+    assert_icons_exist(win.upcast_ref());
     let (w, h) = (win.width() as f64, win.height() as f64);
     let paintable = gtk::WidgetPaintable::new(Some(win));
     let snapshot = gtk::Snapshot::new();
@@ -84,24 +88,40 @@ pub fn run(ctl: Rc<Controller>, dir: PathBuf, scenario: Scenario) {
         pause(500).await;
         match scenario {
             Scenario::Happy => happy(&ctl, &dir).await,
+            Scenario::UpToDate => {
+                shoot(&ctl, &dir, "up-to-date-overview");
+                ctl.show_page(Page::Updates);
+                pause(500).await;
+                shoot(&ctl, &dir, "up-to-date-updates");
+            }
             Scenario::Offline => {
                 ctl.show_page(Page::Updates);
                 pause(500).await;
+                assert!(has_revealed_banner(ctl.window.upcast_ref()));
                 shoot(&ctl, &dir, "offline-updates");
             }
             Scenario::StatusFailure => {
                 assert_inactive_stack_banner_is_ignored();
-                assert!(has_revealed_banner(ctl.window.upcast_ref()));
                 assert!(has_icon(ctl.window.upcast_ref(), "dialog-error-symbolic"));
                 shoot(&ctl, &dir, "status-failure-overview");
-                ctl.show_page(Page::Updates);
-                pause(500).await;
-                assert!(has_revealed_banner(ctl.window.upcast_ref()));
-                shoot(&ctl, &dir, "status-failure-updates");
-                ctl.show_page(Page::GoBack);
-                pause(500).await;
-                assert!(has_revealed_banner(ctl.window.upcast_ref()));
-                shoot(&ctl, &dir, "status-failure-go-back");
+                // The other pages say what went wrong and offer another try.
+                for (page, button, name) in [
+                    (Page::Updates, ctl.update_button(), "status-failure-updates"),
+                    (Page::GoBack, ctl.go_back_button(), "status-failure-go-back"),
+                ] {
+                    ctl.show_page(page);
+                    pause(500).await;
+                    assert!(has_icon(ctl.window.upcast_ref(), "dialog-error-symbolic"));
+                    assert!(button.is_mapped() && button.is_sensitive());
+                    shoot(&ctl, &dir, name);
+                }
+                // Trying again asks again, and says so while it waits.
+                ctl.go_back_button().emit_clicked();
+                pause(100).await;
+                assert!(ctl.is_busy());
+                assert!(!has_icon(ctl.window.upcast_ref(), "dialog-error-symbolic"));
+                until(|| !ctl.is_busy()).await;
+                assert!(ctl.has_failure());
             }
             Scenario::NotImage => {
                 shoot(&ctl, &dir, "not-image-overview");
@@ -163,6 +183,25 @@ fn assert_inactive_stack_banner_is_ignored() {
     stack.add_named(&updates, Some("updates"));
     stack.set_visible_child_name("overview");
     assert!(!has_revealed_banner(stack.upcast_ref()));
+}
+
+/// Every icon on the screen is in the icon theme. A missing one draws as a
+/// torn page, and nothing else tells.
+fn assert_icons_exist(widget: &gtk::Widget) {
+    if !widget.is_mapped() {
+        return;
+    }
+    if let Some(image) = widget.downcast_ref::<gtk::Image>()
+        && let Some(name) = image.icon_name()
+    {
+        let theme = gtk::IconTheme::for_display(&image.display());
+        assert!(theme.has_icon(&name), "no such icon: {name}");
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        assert_icons_exist(&current);
+        child = current.next_sibling();
+    }
 }
 
 fn has_icon(widget: &gtk::Widget, icon_name: &str) -> bool {

@@ -139,6 +139,7 @@ struct UpdatesPage {
 struct GoBackPage {
     root: adw::ToolbarView,
     status: adw::StatusPage,
+    spinner: gtk::Spinner,
     primary: gtk::Button,
     secondary: gtk::Button,
 }
@@ -168,6 +169,15 @@ fn flat() -> gtk::Button {
     let b = gtk::Button::builder().halign(gtk::Align::Center).build();
     b.add_css_class("flat");
     b
+}
+
+fn spinner() -> gtk::Spinner {
+    gtk::Spinner::builder()
+        .width_request(48)
+        .height_request(48)
+        .halign(gtk::Align::Center)
+        .visible(false)
+        .build()
 }
 
 fn clamp(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
@@ -241,12 +251,7 @@ impl OverviewPage {
 
 impl UpdatesPage {
     fn new() -> Self {
-        let spinner = gtk::Spinner::builder()
-            .width_request(48)
-            .height_request(48)
-            .halign(gtk::Align::Center)
-            .visible(false)
-            .build();
+        let spinner = spinner();
         let primary = pill("Check for updates", true);
         let secondary = flat();
         let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -271,9 +276,11 @@ impl UpdatesPage {
 
 impl GoBackPage {
     fn new() -> Self {
+        let spinner = spinner();
         let primary = pill("Go back", false);
         let secondary = flat();
         let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        buttons.append(&spinner);
         buttons.append(&primary);
         buttons.append(&secondary);
         let status = adw::StatusPage::builder()
@@ -285,6 +292,7 @@ impl GoBackPage {
         GoBackPage {
             root,
             status,
+            spinner,
             primary,
             secondary,
         }
@@ -311,7 +319,10 @@ impl Controller {
             .build();
         sidebar.add_css_class("navigation-sidebar");
         for page in Page::ALL {
-            let row = adw::ActionRow::builder().title(page.title()).build();
+            let row = adw::ActionRow::builder()
+                .title(page.title())
+                .activatable(true)
+                .build();
             row.add_prefix(&gtk::Image::from_icon_name(page.icon()));
             row.set_widget_name(page.id());
             sidebar.append(&row);
@@ -399,6 +410,13 @@ impl Controller {
             }
         });
 
+        // The selected row sends no `row-selected`. In a narrow window its page
+        // is hidden behind the sidebar, so a tap on it must still open it.
+        let me = self.clone();
+        self.sidebar.connect_row_activated(move |_, _| {
+            me.split.set_show_content(true);
+        });
+
         let me = self.clone();
         self.overview
             .copy_info
@@ -414,7 +432,13 @@ impl Controller {
             .primary
             .connect_clicked(move |_| me.on_update_primary());
         let me = self.clone();
-        self.updates.secondary.connect_clicked(move |_| me.check());
+        self.updates.secondary.connect_clicked(move |_| {
+            if me.cannot_show_state() {
+                me.show_details();
+            } else {
+                me.check();
+            }
+        });
         let me = self.clone();
         self.banner
             .connect_button_clicked(move |_| me.show_details());
@@ -477,6 +501,12 @@ impl Controller {
         });
     }
 
+    /// The first look failed, so there is nothing to show but the failure.
+    fn cannot_show_state(&self) -> bool {
+        let m = self.model.borrow();
+        m.state.is_none() && m.failure.is_some()
+    }
+
     fn install(self: &Rc<Self>) {
         let me = self.clone();
         glib::spawn_future_local(async move {
@@ -508,7 +538,7 @@ impl Controller {
         self.render();
         let result = backend::call(call).await.and_then(|text| {
             BootcHost::parse(&text).map_err(|e| CallError {
-                failure: Failure::Check,
+                failure: Failure::Status,
                 detail: e.to_string(),
                 not_image: false,
             })
@@ -538,11 +568,15 @@ impl Controller {
                 UpdateState::Available(_) => self.install(),
                 UpdateState::NoneKnown => self.check(),
             },
-            _ => self.check(),
+            _ => self.start(),
         }
     }
 
     fn on_go_back_primary(self: &Rc<Self>) {
+        if self.cannot_show_state() {
+            self.start();
+            return;
+        }
         let state = self.model.borrow().state.clone();
         if let Some(SystemState::Managed(m)) = state {
             match m.previous {
@@ -555,6 +589,10 @@ impl Controller {
 
     /// "Undo" while going back is queued: asking again flips it back.
     fn on_go_back_secondary(self: &Rc<Self>) {
+        if self.cannot_show_state() {
+            self.show_details();
+            return;
+        }
         let queued = matches!(
             &self.model.borrow().state,
             Some(SystemState::Managed(m)) if matches!(m.previous, GoBack::Queued(_))
@@ -602,7 +640,7 @@ impl Controller {
                     let me = me.clone();
                     glib::spawn_future_local(async move {
                         if let Err(detail) = backend::restart().await {
-                            me.model.borrow_mut().failure = Some((Failure::NotAllowed, detail));
+                            me.model.borrow_mut().failure = Some((Failure::Restart, detail));
                             me.render();
                         }
                     });
@@ -616,7 +654,15 @@ impl Controller {
             return;
         };
         let m = text::failure(failure);
-        let dialog = adw::AlertDialog::new(Some(&m.title), Some(&detail));
+        let dialog = adw::AlertDialog::new(Some(&m.title), Some(&m.body));
+        let label = gtk::Label::builder()
+            .label(&detail)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .xalign(0.0)
+            .css_classes(["monospace", "caption"])
+            .build();
+        dialog.set_extra_child(Some(&label));
         dialog.add_responses(&[("close", "Close"), ("copy", "Copy")]);
         dialog.set_close_response("close");
         let clipboard = self.window.clipboard();
@@ -633,11 +679,10 @@ impl Controller {
 
     fn system_info_text(&self) -> String {
         let m = self.model.borrow();
-        let state = m.state.clone().unwrap_or(SystemState::NotImage);
         SystemInfo {
             app_version: env!("CARGO_PKG_VERSION"),
             os: &self.facts.os,
-            state: &state,
+            state: m.state.as_ref(),
             kernel: self.facts.kernel.as_deref(),
             desktop: self.facts.desktop.as_deref(),
             secure_boot: self.facts.secure_boot,
@@ -680,12 +725,14 @@ impl Controller {
     /// Draws every page from the model.
     pub fn render(&self) {
         let m = self.model.borrow();
+        // With no state the pages themselves show the failure, and the way to
+        // try again. The banner is for a failure on top of a known state.
         match &m.failure {
-            Some((failure, _)) => {
-                self.banner.set_title(&text::failure(*failure).body);
+            Some((failure, _)) if m.state.is_some() => {
+                self.banner.set_title(&text::failure(*failure).title);
                 self.banner.set_revealed(true);
             }
-            None => self.banner.set_revealed(false),
+            _ => self.banner.set_revealed(false),
         }
         self.render_overview(&m);
         self.render_updates(&m);
@@ -716,7 +763,7 @@ impl Controller {
                     SystemState::Managed(mg) => match mg.update {
                         UpdateState::Ready(_) => "software-update-urgent-symbolic",
                         UpdateState::Available(_) => "software-update-available-symbolic",
-                        UpdateState::NoneKnown if m.checked => "emblem-ok-symbolic",
+                        UpdateState::NoneKnown if m.checked => "object-select-symbolic",
                         UpdateState::NoneKnown => "software-update-available-symbolic",
                     },
                     _ => "dialog-information-symbolic",
@@ -753,7 +800,8 @@ impl Controller {
         set(&p.built, built);
         set(&p.source, source);
         set(&p.fingerprint, fingerprint);
-        p.copy_info.set_sensitive(m.state.is_some());
+        p.copy_info
+            .set_sensitive(m.state.is_some() || m.failure.is_some());
     }
 
     fn render_updates(&self, m: &Model) {
@@ -778,12 +826,9 @@ impl Controller {
         p.spinner.stop();
         p.spinner.set_visible(false);
 
+        p.primary.set_sensitive(true);
         let Some(state) = &m.state else {
-            p.status.set_icon_name(Some("content-loading-symbolic"));
-            p.status.set_title("Looking at your system…");
-            p.status.set_description(None);
-            p.primary.set_visible(false);
-            p.secondary.set_visible(false);
+            draw_no_state(m, &p.status, &p.spinner, &p.primary, &p.secondary);
             return;
         };
         let msg = text::update_headline(state, m.checked);
@@ -807,7 +852,7 @@ impl Controller {
                 }
                 UpdateState::NoneKnown => {
                     p.status.set_icon_name(Some(if m.checked {
-                        "emblem-ok-symbolic"
+                        "object-select-symbolic"
                     } else {
                         "software-update-available-symbolic"
                     }));
@@ -828,13 +873,13 @@ impl Controller {
     fn render_go_back(&self, m: &Model) {
         let p = &self.go_back;
         let Some(state) = &m.state else {
-            p.status.set_icon_name(Some("content-loading-symbolic"));
-            p.status.set_title("Looking at your system…");
-            p.status.set_description(None);
-            p.primary.set_visible(false);
-            p.secondary.set_visible(false);
+            p.primary.set_sensitive(true);
+            p.secondary.set_sensitive(true);
+            draw_no_state(m, &p.status, &p.spinner, &p.primary, &p.secondary);
             return;
         };
+        p.spinner.stop();
+        p.spinner.set_visible(false);
         let msg = text::go_back_message(state);
         p.status.set_title(&msg.title);
         p.status.set_description(Some(&msg.body));
@@ -884,6 +929,39 @@ impl Controller {
 
     pub fn go_back_button(&self) -> gtk::Button {
         self.go_back.primary.clone()
+    }
+}
+
+/// A page before the first answer: still looking, or the reason that there is
+/// no answer with a button to try again.
+fn draw_no_state(
+    m: &Model,
+    status: &adw::StatusPage,
+    spinner: &gtk::Spinner,
+    primary: &gtk::Button,
+    secondary: &gtk::Button,
+) {
+    let failed = m.failure.as_ref().filter(|_| m.busy.is_none());
+    spinner.set_visible(failed.is_none());
+    primary.set_visible(failed.is_some());
+    secondary.set_visible(failed.is_some());
+    match failed {
+        Some((failure, _)) => {
+            spinner.stop();
+            let msg = text::failure(*failure);
+            status.set_icon_name(Some("dialog-error-symbolic"));
+            status.set_title(&msg.title);
+            status.set_description(Some(&msg.body));
+            primary.set_label("Try again");
+            primary.add_css_class("suggested-action");
+            secondary.set_label("Details");
+        }
+        None => {
+            spinner.start();
+            status.set_icon_name(None);
+            status.set_title("Looking at your system…");
+            status.set_description(None);
+        }
     }
 }
 

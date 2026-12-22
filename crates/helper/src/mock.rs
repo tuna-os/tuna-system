@@ -38,6 +38,8 @@ pub struct Story {
     pub no_previous: bool,
     /// `true`: bootc is missing.
     pub no_bootc: bool,
+    /// `true`: a check finds nothing newer.
+    pub up_to_date: bool,
 }
 
 impl Story {
@@ -48,6 +50,7 @@ impl Story {
             status_failure: false,
             no_previous: false,
             no_bootc: false,
+            up_to_date: false,
         }
     }
 
@@ -121,7 +124,7 @@ impl Bootc for Story {
             }),
             ["upgrade", "--check"] => {
                 let mut s = self.stage.lock().unwrap();
-                if s.0 == Stage::Fresh {
+                if s.0 == Stage::Fresh && !self.up_to_date {
                     s.0 = Stage::Found;
                 }
                 ok(String::new())
