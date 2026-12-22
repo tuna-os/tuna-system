@@ -127,6 +127,22 @@ pub fn go_back_done() -> Message {
     )
 }
 
+/// Shown while an update installs.
+pub fn installing() -> Message {
+    msg(
+        "Installing the update…",
+        "This can take a few minutes. You can keep working, or close this window: the update continues and a notification tells you when it ends.",
+    )
+}
+
+/// The notification after the window is closed during an install.
+pub fn install_continues() -> Message {
+    msg(
+        "The update continues",
+        "Keep your computer on. A notification tells you when the update ends.",
+    )
+}
+
 /// Said when a check or an update fails. `detail` is for the Details row only.
 pub fn failure(what: Failure) -> Message {
     match what {
@@ -280,7 +296,12 @@ mod tests {
             reference: None,
             architecture: None,
         };
-        for m in [go_back_confirm(&v), go_back_done()] {
+        for m in [
+            go_back_confirm(&v),
+            go_back_done(),
+            installing(),
+            install_continues(),
+        ] {
             all.push(m.title);
             all.push(m.body);
         }

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 
 use tuna_system_core::facts::{self, SecureBoot, Tpm};
 use tuna_system_core::sysinfo::SystemInfo;
@@ -18,6 +18,11 @@ use tuna_system_core::{BootcHost, GoBack, OsRelease, SystemState, UpdateState};
 use crate::backend::{self, Call, CallError};
 
 pub const APP_ID: &str = "org.tunaos.System";
+
+/// The one notification of the app. A new one replaces it.
+const NOTICE_ID: &str = "update";
+/// The action of the app behind the Restart button of the notification.
+const RESTART_ACTION: &str = "restart";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -470,6 +475,72 @@ impl Controller {
             me.show_page(Page::Updates);
             me.check();
         });
+
+        // Closing the window ends the app. During an install, hide the window
+        // instead: the app stays to say how the install ended, and opening it
+        // again brings this window back.
+        let me = self.clone();
+        self.window.connect_close_request(move |window| {
+            if me.model.borrow().busy != Some(Busy::Installing) {
+                return glib::Propagation::Proceed;
+            }
+            window.set_visible(false);
+            me.notify(&text::install_continues(), false);
+            glib::Propagation::Stop
+        });
+        let Some(app) = self.window.application() else {
+            return;
+        };
+        // The window tells it now, so the notification can go.
+        self.window.connect_map(glib::clone!(
+            #[weak]
+            app,
+            move |_| app.withdraw_notification(NOTICE_ID)
+        ));
+        // On the app, not the window: a notification can only name those.
+        let action = gio::SimpleAction::new(RESTART_ACTION, None);
+        let me = self.clone();
+        action.connect_activate(move |_, _| {
+            me.show_page(Page::Updates);
+            me.window.present();
+            if me.update_is_ready() {
+                me.confirm_restart();
+            }
+        });
+        app.add_action(&action);
+    }
+
+    /// Sends the notification of the app, in place of an earlier one.
+    fn notify(&self, message: &text::Message, restart: bool) {
+        let Some(app) = self.window.application() else {
+            return;
+        };
+        let notice = gio::Notification::new(&message.title);
+        notice.set_body(Some(&message.body));
+        if restart {
+            notice.add_button("Restart", &format!("app.{RESTART_ACTION}"));
+        }
+        app.send_notification(Some(NOTICE_ID), &notice);
+    }
+
+    /// Says how an install ended while the window was closed.
+    fn notify_install_ended(&self) {
+        let message = {
+            let m = self.model.borrow();
+            match (&m.failure, &m.state) {
+                (Some((failure, _)), _) => text::failure(*failure),
+                (None, Some(state)) => text::update_headline(state, m.checked),
+                (None, None) => return,
+            }
+        };
+        self.notify(&message, !self.has_failure() && self.update_is_ready());
+    }
+
+    fn update_is_ready(&self) -> bool {
+        matches!(
+            &self.model.borrow().state,
+            Some(SystemState::Managed(m)) if matches!(m.update, UpdateState::Ready(_))
+        )
     }
 
     /// Shows a page and keeps the sidebar in step.
@@ -521,6 +592,9 @@ impl Controller {
         let me = self.clone();
         glib::spawn_future_local(async move {
             me.run(Busy::Installing, Call::InstallUpdate).await;
+            if !me.window.is_visible() {
+                me.notify_install_ended();
+            }
         });
     }
 
@@ -788,6 +862,10 @@ impl Controller {
                 "Checking for updates…".to_string(),
                 String::new(),
             ),
+            (Some(_), Some(Busy::Installing)) => {
+                let msg = text::installing();
+                ("content-loading-symbolic", msg.title, msg.body)
+            }
             (Some(state), _) => {
                 let msg = text::update_headline(state, m.checked);
                 let icon = match state {
@@ -852,20 +930,18 @@ impl Controller {
     fn render_updates(&self, m: &Model) {
         let p = &self.updates;
         let working = match m.busy {
-            Some(Busy::Checking) => Some("Checking for updates…"),
-            Some(Busy::Installing) => Some("Installing the update…"),
-            Some(Busy::GoingBack) => Some("Getting ready to go back…"),
+            Some(Busy::Checking) => Some(("Checking for updates…".to_string(), None)),
+            Some(Busy::Installing) => {
+                let msg = text::installing();
+                Some((msg.title, Some(msg.body)))
+            }
+            Some(Busy::GoingBack) => Some(("Getting ready to go back…".to_string(), None)),
             _ => None,
         };
-        if let Some(title) = working {
+        if let Some((title, body)) = working {
             show_spinner(&p.status);
-            p.status.set_title(title);
-            p.status.set_description(match m.busy {
-                Some(Busy::Installing) => {
-                    Some("This can take a few minutes. You can keep working.")
-                }
-                _ => None,
-            });
+            p.status.set_title(&title);
+            p.status.set_description(body.as_deref());
             p.primary.set_visible(false);
             p.secondary.set_visible(false);
             return;

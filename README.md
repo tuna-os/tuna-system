@@ -26,6 +26,8 @@ Never post account credentials or API keys in issues or pull requests.
 
 When the app cannot read the system, each page says so and offers another try. When a check or an install fails, a banner says so. The CI `screenshots` job draws and checks both.
 
+You can close the window during an install. The install continues, and a notification says so. When it ends, a notification says that the update is ready, with a **Restart** button, or that it failed. **Restart** opens the app, which asks before it restarts. If you open the app during the install, it shows the install. The CI `screenshots` job checks this against the scripted test helper. On a real desktop it is unproven.
+
 We designed the pages for disk protection (recovery key, TPM, Secure Boot). They are not built yet.
 Refer to [docs/SYSTEM-GUI.md in tunaOS](https://github.com/tuna-os/tunaOS/blob/main/docs/SYSTEM-GUI.md) for the design and the reasons.
 
@@ -61,6 +63,7 @@ just demo           # opens the app against a scripted test helper
 
 The test helper, `tuna-system-mock-helper`, serves the same D-Bus interface on the session bus.
 It plays one story: up to date, update found, update installed, going back.
+With `--notifications` it also stands in for the notification service of the desktop.
 It never touches your machine. Build it with `--features mock`.
 
 ## Release
