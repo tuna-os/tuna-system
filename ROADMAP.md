@@ -18,7 +18,7 @@ The design and the reasons are in [docs/SYSTEM-GUI.md in tunaOS](https://github.
 
 | Priority | Item | Status |
 |----------|------|--------|
-| P0 | Run the helper and the app on a real booted TunaOS image | ⬜ Not started |
+| P0 | Run the helper and the app on a real booted TunaOS image | ✅ Proven by hand on 2026-12-22 in a virtual machine: `yellowfin:gnome`, builds 20261220 and 20261221 (details in the pull request that changed this line). No CI job repeats it. |
 | P0 | Flatpak manifest and a build in CI (no publishing) | ✅ Done |
 | P0 | Put the helper in a TunaOS image; without it the app can only say that it cannot read the system | ⬜ Not started |
 | P1 | First release: a tag, and the release workflow run on it (the owner approves each) | ⬜ Not started |
