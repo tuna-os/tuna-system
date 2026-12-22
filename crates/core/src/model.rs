@@ -35,11 +35,30 @@ impl Version {
         }
     }
 
+    /// The version text, unless it is only a source commit such as `e47f353`.
+    /// The published TunaOS images carry one, and it means nothing to a person.
+    pub fn readable_version(&self) -> Option<&str> {
+        self.version.as_deref().filter(|v| !is_commit(v))
+    }
+
+    /// Whether this version was built after the other one.
+    pub fn is_newer_than(&self, other: &Version) -> bool {
+        matches!((&self.built, &other.built), (Some(a), Some(b)) if a > b)
+    }
+
     /// The first twelve characters of the fingerprint, without `sha256:`.
     pub fn short_digest(&self) -> &str {
         let d = self.digest.strip_prefix("sha256:").unwrap_or(&self.digest);
         d.char_indices().nth(12).map_or(d, |(index, _)| &d[..index])
     }
+}
+
+/// Whether the text looks like a git commit: 7 to 40 hexadecimal digits, but not
+/// a date such as `20261221`.
+fn is_commit(text: &str) -> bool {
+    (7..=40).contains(&text.len())
+        && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && !(text.len() == 8 && text.starts_with("20") && text.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Where an update stands.
@@ -83,6 +102,17 @@ pub enum SystemState {
     /// A live session, for example the installer medium. Nothing can change.
     LiveSession,
     Managed(Box<Managed>),
+}
+
+impl Managed {
+    /// The version that this computer keeps is newer than the running one. This
+    /// is so after going back.
+    pub fn keeps_newer(&self) -> bool {
+        match &self.previous {
+            GoBack::Available(v) | GoBack::Queued(v) => v.is_newer_than(&self.running),
+            GoBack::Unavailable => false,
+        }
+    }
 }
 
 impl SystemState {
@@ -146,5 +176,27 @@ fn go_back(host: &BootcHost) -> GoBack {
         GoBack::Queued(version)
     } else {
         GoBack::Available(version)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_is_not_a_readable_version() {
+        let version = |text: &str| Version {
+            version: Some(text.into()),
+            built: None,
+            digest: String::new(),
+            reference: None,
+            architecture: None,
+        };
+        for commit in ["e47f353", "1234567", &"a1".repeat(20)] {
+            assert_eq!(version(commit).readable_version(), None, "{commit}");
+        }
+        for text in ["44.20261129.0", "20261221", "44", "gnome-e47f353", "facade"] {
+            assert_eq!(version(text).readable_version(), Some(text));
+        }
     }
 }

@@ -1,0 +1,78 @@
+{
+  "apiVersion": "org.containers.bootc/v1",
+  "kind": "BootcHost",
+  "metadata": {
+    "name": "host"
+  },
+  "spec": {
+    "bootOrder": "default",
+    "image": {
+      "image": "10.0.2.2:5055/yellowfin:test",
+      "transport": "registry"
+    }
+  },
+  "status": {
+    "booted": {
+      "cachedUpdate": {
+        "architecture": "amd64",
+        "image": {
+          "image": "10.0.2.2:5055/yellowfin:test",
+          "transport": "registry"
+        },
+        "imageDigest": "sha256:7eb864dcb47ef77e687cea3e80203368b776d75a1f074660fd29369e6317b1ff",
+        "timestamp": "2026-12-22T18:54:13.901212803Z",
+        "version": "e47f353"
+      },
+      "composefs": null,
+      "downloadOnly": false,
+      "image": {
+        "architecture": "amd64",
+        "image": {
+          "image": "10.0.2.2:5055/yellowfin:test",
+          "transport": "registry"
+        },
+        "imageDigest": "sha256:58debd4bbb2346826bfd7bf4d6a6d3432c4ab85e86ce804c8f55ea765657395b",
+        "timestamp": "2026-12-22T18:54:10.361142716Z",
+        "version": "ef08f8d"
+      },
+      "incompatible": false,
+      "ostree": {
+        "checksum": "f89d35baa5b0f02e67ef70364c2fe85017bba0c397c49c4aac01909d7220d7b8",
+        "deploySerial": 0,
+        "stateroot": "default"
+      },
+      "pinned": false,
+      "softRebootCapable": true,
+      "store": "ostreeContainer"
+    },
+    "readOnly": false,
+    "rollback": {
+      "cachedUpdate": null,
+      "composefs": null,
+      "downloadOnly": false,
+      "image": {
+        "architecture": "amd64",
+        "image": {
+          "image": "10.0.2.2:5055/yellowfin:test",
+          "transport": "registry"
+        },
+        "imageDigest": "sha256:34c6a070714ed1d1beba08bb952d732aae10413f6ace2688038ec7de01b5b68b",
+        "timestamp": "2026-12-22T19:47:44.991678115Z",
+        "version": "c0ffee1"
+      },
+      "incompatible": false,
+      "ostree": {
+        "checksum": "a0e8669b83f25774d51972ab2e092a2f58846edda64d399e5593ffe63d0d5b55",
+        "deploySerial": 0,
+        "stateroot": "default"
+      },
+      "pinned": false,
+      "softRebootCapable": false,
+      "store": "ostreeContainer"
+    },
+    "rollbackQueued": false,
+    "staged": null,
+    "type": "bootcHost",
+    "usrOverlay": null
+  }
+}

@@ -423,9 +423,13 @@ impl Controller {
         });
 
         let me = self.clone();
-        self.overview
-            .headline
-            .connect_activated(move |_| me.show_page(Page::Updates));
+        self.overview.headline.connect_activated(move |_| {
+            me.show_page(if me.going_back() {
+                Page::GoBack
+            } else {
+                Page::Updates
+            })
+        });
 
         let me = self.clone();
         self.overview
@@ -543,6 +547,14 @@ impl Controller {
         )
     }
 
+    /// The kept version starts at the next restart.
+    fn going_back(&self) -> bool {
+        matches!(
+            &self.model.borrow().state,
+            Some(SystemState::Managed(m)) if matches!(m.previous, GoBack::Queued(_))
+        )
+    }
+
     /// Shows a page and keeps the sidebar in step.
     pub fn show_page(&self, page: Page) {
         let index = Page::ALL.iter().position(|p| *p == page).unwrap_or(0) as i32;
@@ -602,10 +614,6 @@ impl Controller {
         let me = self.clone();
         glib::spawn_future_local(async move {
             me.run(Busy::GoingBack, Call::GoBack).await;
-            if me.model.borrow().failure.is_none() {
-                let t = text::go_back_done();
-                me.toasts.add_toast(adw::Toast::new(&t.title));
-            }
         });
     }
 
@@ -666,8 +674,9 @@ impl Controller {
         }
         let state = self.model.borrow().state.clone();
         if let Some(SystemState::Managed(m)) = state {
+            let newer = m.keeps_newer();
             match m.previous {
-                GoBack::Available(v) => self.confirm_go_back(v),
+                GoBack::Available(v) => self.confirm_go_back(v, newer),
                 GoBack::Queued(_) => self.confirm_restart(),
                 GoBack::Unavailable => {}
             }
@@ -680,19 +689,18 @@ impl Controller {
             self.show_details();
             return;
         }
-        let queued = matches!(
-            &self.model.borrow().state,
-            Some(SystemState::Managed(m)) if matches!(m.previous, GoBack::Queued(_))
-        );
-        if queued {
+        if self.going_back() {
             self.do_go_back();
         }
     }
 
-    fn confirm_go_back(self: &Rc<Self>, previous: tuna_system_core::Version) {
-        let m = text::go_back_confirm(&previous);
+    fn confirm_go_back(self: &Rc<Self>, kept: tuna_system_core::Version, newer: bool) {
+        let m = text::go_back_confirm(&kept, newer);
         let dialog = adw::AlertDialog::new(Some(&m.title), Some(&m.body));
-        dialog.add_responses(&[("cancel", "Cancel"), ("go-back", "Go Back")]);
+        dialog.add_responses(&[
+            ("cancel", "Cancel"),
+            ("go-back", if newer { "Use" } else { "Go Back" }),
+        ]);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
         let me = self.clone();
@@ -850,6 +858,15 @@ impl Controller {
     fn render_overview(&self, m: &Model) {
         let p = &self.overview;
         let os_name = self.facts.os.display_name().unwrap_or("This computer");
+        let going_back = matches!(
+            &m.state,
+            Some(SystemState::Managed(mg)) if matches!(mg.previous, GoBack::Queued(_))
+        );
+        p.headline.set_tooltip_text(Some(if going_back {
+            "Open Previous Version"
+        } else {
+            "Open Updates"
+        }));
         let (icon, title, body) = match (&m.state, m.busy) {
             (None, _) if let Some((failure, _)) = &m.failure => {
                 let msg = text::failure(*failure);
@@ -869,6 +886,11 @@ impl Controller {
                 let msg = text::installing();
                 ("content-loading-symbolic", msg.title, msg.body)
             }
+            // What the next restart does matters more than what a check found.
+            (Some(state), _) if going_back => {
+                let msg = text::go_back_message(state);
+                ("document-open-recent-symbolic", msg.title, msg.body)
+            }
             (Some(state), _) => {
                 let msg = text::update_headline(state, m.checked);
                 let icon = match state {
@@ -887,9 +909,9 @@ impl Controller {
         let color = match icon {
             "object-select-symbolic" => Some("success"),
             "dialog-error-symbolic" => Some("error"),
-            "software-update-urgent-symbolic" | "software-update-available-symbolic" => {
-                Some("accent")
-            }
+            "software-update-urgent-symbolic"
+            | "software-update-available-symbolic"
+            | "document-open-recent-symbolic" => Some("accent"),
             _ => None,
         };
         for class in ["success", "error", "accent"] {
@@ -1012,7 +1034,8 @@ impl Controller {
         if let SystemState::Managed(mg) = state {
             match &mg.previous {
                 GoBack::Available(_) => {
-                    p.primary.set_label("Go Back…");
+                    p.primary
+                        .set_label(&format!("{}…", text::go_back_button(state)));
                     p.primary.remove_css_class("suggested-action");
                     p.primary.set_visible(true);
                 }
@@ -1047,6 +1070,15 @@ impl Controller {
 
     pub fn update_button(&self) -> gtk::Button {
         self.updates.primary.clone()
+    }
+
+    pub fn headline(&self) -> adw::ActionRow {
+        self.overview.headline.clone()
+    }
+
+    /// Going back without the question. Only a story calls it.
+    pub fn go_back_unasked(self: &Rc<Self>) {
+        self.do_go_back();
     }
 
     pub fn go_back_button(&self) -> gtk::Button {

@@ -28,14 +28,24 @@ pub fn plain_date(date: &DateTime<FixedOffset>) -> String {
     date.format("%-d %B %Y").to_string()
 }
 
-/// The name of a version for a sentence: `version 44.1` or `the newest version`.
+/// The name of a version for a sentence: `version 44.1` or
+/// `the version from 29 November 2026`.
 pub fn version_label(v: &Version) -> String {
-    match &v.version {
-        Some(version) => format!("version {version}"),
-        None => match &v.built {
-            Some(built) => format!("the version from {}", plain_date(built)),
-            None => "this version".to_string(),
-        },
+    match (v.readable_version(), &v.built, &v.version) {
+        (Some(version), _, _) => format!("version {version}"),
+        (None, Some(built), _) => format!("the version from {}", plain_date(built)),
+        (None, None, Some(commit)) => format!("version {commit}"),
+        (None, None, None) => "this version".to_string(),
+    }
+}
+
+/// The same name for a title: `Version 44.1` or
+/// `the Version from 29 November 2026`.
+fn version_title(v: &Version) -> String {
+    let label = version_label(v);
+    match label.strip_prefix("the version") {
+        Some(rest) => format!("the Version{rest}"),
+        None => capitalize(&label),
     }
 }
 
@@ -87,10 +97,18 @@ pub fn go_back_message(state: &SystemState) -> Message {
             "No Previous Version Yet",
             "After your next update, this version stays on your computer as a safe copy. Then you can come back to it.",
         ),
+        GoBack::Available(v) if m.keeps_newer() => msg(
+            "You Run an Earlier Version",
+            format!(
+                "Your computer keeps {} too, which is newer, and can start it again. \
+                 Your files and apps stay as they are.",
+                version_label(v)
+            ),
+        ),
         GoBack::Available(v) => {
             let mut body = format!(
                 "Your computer can start {} again. \
-                 Your files, apps and accounts stay as they are. \
+                 Your files and apps stay as they are. \
                  An automatic update can bring the newer version back later.",
                 version_label(v)
             );
@@ -99,6 +117,13 @@ pub fn go_back_message(state: &SystemState) -> Message {
             }
             msg("Something Wrong After an Update?", body)
         }
+        GoBack::Queued(v) if m.keeps_newer() => msg(
+            "Ready for the Newer Version",
+            format!(
+                "Your computer starts {} the next time that you restart.",
+                version_label(v)
+            ),
+        ),
         GoBack::Queued(v) => msg(
             "Ready to Go Back",
             format!(
@@ -110,20 +135,26 @@ pub fn go_back_message(state: &SystemState) -> Message {
     }
 }
 
-/// The question in the dialog before going back.
-pub fn go_back_confirm(previous: &Version) -> Message {
-    msg(
-        format!("Go Back to {}?", capitalize(&version_label(previous))),
-        "Your computer starts this version the next time that you restart. Your files and apps stay. \
-         System settings return to how they were in that version.",
-    )
+/// The label of the button that starts the kept version, and of the same button
+/// in the question that follows.
+pub fn go_back_button(state: &SystemState) -> &'static str {
+    match state {
+        SystemState::Managed(m) if m.keeps_newer() => "Use Newer Version",
+        _ => "Go Back",
+    }
 }
 
-/// Said after going back is set up.
-pub fn go_back_done() -> Message {
+/// The question in the dialog before the kept version is set to start.
+pub fn go_back_confirm(kept: &Version, newer: bool) -> Message {
+    let title = if newer {
+        format!("Use {}?", version_title(kept))
+    } else {
+        format!("Go Back to {}?", version_title(kept))
+    };
     msg(
-        "Ready to Go Back",
-        "Restart your computer to finish. You can undo this until you restart.",
+        title,
+        "Your computer starts this version the next time that you restart. Your files and apps stay. \
+         System settings, user accounts and passwords return to how they were in that version.",
     )
 }
 
@@ -179,7 +210,7 @@ pub fn failure(what: Failure) -> Message {
             "Restart your computer and try again. If this stays, ask for help and copy the system information.",
         ),
         Failure::NotInstalled => msg(
-            "This computer has no TunaOS update service",
+            "This Computer Has No TunaOS Update Service",
             "This app needs that service to look at your system and update it. The service comes with the system, not with this app.",
         ),
     }
@@ -290,6 +321,7 @@ mod tests {
             "update-available.json",
             "update-staged.json",
             "rollback-queued.json",
+            "real-went-back.json",
             "not-booted.json",
             "live-session.json",
         ] {
@@ -311,8 +343,8 @@ mod tests {
             architecture: None,
         };
         for m in [
-            go_back_confirm(&v),
-            go_back_done(),
+            go_back_confirm(&v, false),
+            go_back_confirm(&v, true),
             installing(),
             install_continues(),
         ] {
@@ -371,5 +403,52 @@ mod tests {
     fn going_back_warns_about_the_waiting_update() {
         let state = fixture("update-staged.json");
         assert!(go_back_message(&state).body.contains("dropped"));
+    }
+
+    /// Accounts are system settings. One that is newer than the kept version is
+    /// gone after the restart, so no page may promise that accounts stay, and
+    /// the question must name them.
+    #[test]
+    fn the_question_warns_about_accounts() {
+        let state = fixture("up-to-date.json");
+        assert!(!go_back_message(&state).body.contains("accounts"));
+        let SystemState::Managed(m) = &state else {
+            panic!("a managed system");
+        };
+        for newer in [false, true] {
+            assert!(go_back_confirm(&m.running, newer).body.contains("accounts"));
+        }
+    }
+
+    #[test]
+    fn a_commit_gives_way_to_the_build_date() {
+        let mut v = Version {
+            version: Some("e47f353".into()),
+            built: DateTime::parse_from_rfc3339("2026-12-21T19:55:10Z").ok(),
+            digest: String::new(),
+            reference: None,
+            architecture: None,
+        };
+        assert_eq!(version_label(&v), "the version from 21 December 2026");
+        assert_eq!(version_title(&v), "the Version from 21 December 2026");
+        v.version = Some("44.1".into());
+        assert_eq!(version_label(&v), "version 44.1");
+        assert_eq!(version_title(&v), "Version 44.1");
+        // With no date, a commit is better than nothing.
+        v.version = Some("e47f353".into());
+        v.built = None;
+        assert_eq!(version_label(&v), "version e47f353");
+    }
+
+    #[test]
+    fn after_going_back_the_kept_version_is_the_newer_one() {
+        let back = fixture("real-went-back.json");
+        let before = fixture("up-to-date.json");
+        assert_ne!(go_back_message(&back).title, go_back_message(&before).title);
+        assert_ne!(go_back_button(&back), go_back_button(&before));
+        let SystemState::Managed(m) = &back else {
+            panic!("a managed system");
+        };
+        assert!(m.keeps_newer());
     }
 }
