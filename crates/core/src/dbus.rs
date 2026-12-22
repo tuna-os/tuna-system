@@ -19,6 +19,8 @@ pub mod action {
 /// Error names on the bus. The app maps each to a calm sentence.
 pub mod error {
     pub const NOT_ALLOWED: &str = "org.tunaos.System1.Error.NotAllowed";
+    /// The person closed the password dialog.
+    pub const CANCELLED: &str = "org.tunaos.System1.Error.Cancelled";
     pub const BUSY: &str = "org.tunaos.System1.Error.Busy";
     pub const NOT_IMAGE: &str = "org.tunaos.System1.Error.NotImage";
     pub const FAILED: &str = "org.tunaos.System1.Error.Failed";

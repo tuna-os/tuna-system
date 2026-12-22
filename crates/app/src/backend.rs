@@ -18,6 +18,8 @@ pub struct CallError {
     pub detail: String,
     /// The helper answered that this computer has no image tools at all.
     pub not_image: bool,
+    /// The person closed the password dialog. They know, so say nothing.
+    pub cancelled: bool,
 }
 
 /// The four calls of the helper.
@@ -76,6 +78,7 @@ pub async fn call(call: Call) -> Result<String, CallError> {
         failure,
         detail,
         not_image: false,
+        cancelled: false,
     };
     let helper = proxy(BUS_NAME, OBJECT_PATH, INTERFACE)
         .await
@@ -103,7 +106,7 @@ fn map_error(call: Call, mut err: glib::Error) -> CallError {
     gio::DBusError::strip_remote_error(&mut err);
     let detail = err.message().to_string();
     let failure = match name.as_deref() {
-        Some(error::NOT_ALLOWED) => Failure::NotAllowed,
+        Some(error::NOT_ALLOWED | error::CANCELLED) => Failure::NotAllowed,
         Some(error::BUSY) => Failure::Busy,
         Some(error::NOT_IMAGE) => Failure::Check,
         Some(error::FAILED) => call.failure(),
@@ -117,6 +120,7 @@ fn map_error(call: Call, mut err: glib::Error) -> CallError {
         failure,
         detail,
         not_image: name.as_deref() == Some(error::NOT_IMAGE),
+        cancelled: name.as_deref() == Some(error::CANCELLED),
     }
 }
 
@@ -166,5 +170,21 @@ mod tests {
         }
         assert_eq!(failure_of(error::FAILED), Failure::Status);
         assert_eq!(failure_of(error::BUSY), Failure::Busy);
+    }
+
+    #[test]
+    fn only_a_closed_password_dialog_is_cancelled() {
+        for (name, cancelled) in [
+            (error::CANCELLED, true),
+            (error::NOT_ALLOWED, false),
+            (error::FAILED, false),
+        ] {
+            let err = gio::DBusError::new_for_dbus_error(name, "a detail");
+            assert_eq!(
+                map_error(Call::InstallUpdate, err).cancelled,
+                cancelled,
+                "{name}"
+            );
+        }
     }
 }
