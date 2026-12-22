@@ -45,51 +45,51 @@ pub fn version_label(v: &Version) -> String {
 pub fn update_headline(state: &SystemState, checked: bool) -> Message {
     match state {
         SystemState::NotImage => msg(
-            "This app cannot update this computer",
+            "This Computer Cannot Be Updated Here",
             "This computer was not installed from a TunaOS system image, so this app cannot update it.",
         ),
         SystemState::LiveSession => msg(
-            "This is a live session",
+            "This Is a Live Session",
             "Nothing is installed on this computer yet, so there is nothing to update.",
         ),
         SystemState::Managed(m) => match &m.update {
             UpdateState::Ready(v) => msg(
-                "Update ready",
+                "Update Ready",
                 format!(
                     "{} is installed. Restart your computer to finish.",
                     capitalize(&version_label(v))
                 ),
             ),
             UpdateState::Available(v) => msg(
-                "Update available",
+                "Update Available",
                 format!("{} is ready to download.", capitalize(&version_label(v))),
             ),
-            UpdateState::NoneKnown if checked => msg("Up to date", "You have the newest version."),
+            UpdateState::NoneKnown if checked => msg("Up to Date", "You have the newest version."),
             UpdateState::NoneKnown => msg(
-                "No update found yet",
+                "Not Checked Yet",
                 "Check for updates to make sure that you have the newest version.",
             ),
         },
     }
 }
 
-/// The Go back page.
+/// The Previous Version page.
 pub fn go_back_message(state: &SystemState) -> Message {
     let SystemState::Managed(m) = state else {
         return msg(
-            "Going back is not possible here",
+            "No Previous Version Here",
             "This computer does not keep an earlier version.",
         );
     };
     let waiting_update = matches!(m.update, UpdateState::Ready(_));
     match &m.previous {
         GoBack::Unavailable => msg(
-            "No earlier version yet",
+            "No Previous Version Yet",
             "After your next update, this version stays on your computer as a safe copy. Then you can come back to it.",
         ),
         GoBack::Available(v) => {
             let mut body = format!(
-                "If something is wrong after an update, your computer can start {} again. \
+                "Your computer can start {} again. \
                  Your files, apps and accounts stay as they are. \
                  An automatic update can bring the newer version back later.",
                 version_label(v)
@@ -97,10 +97,10 @@ pub fn go_back_message(state: &SystemState) -> Message {
             if waiting_update {
                 body.push_str(" The update that waits to install is dropped.");
             }
-            msg("Go back to the previous version", body)
+            msg("Something Wrong After an Update?", body)
         }
         GoBack::Queued(v) => msg(
-            "Ready to go back",
+            "Ready to Go Back",
             format!(
                 "Your computer starts {} the next time that you restart. \
                  An automatic update can bring the newer version back later.",
@@ -113,7 +113,7 @@ pub fn go_back_message(state: &SystemState) -> Message {
 /// The question in the dialog before going back.
 pub fn go_back_confirm(previous: &Version) -> Message {
     msg(
-        format!("Go back to {}?", version_label(previous)),
+        format!("Go Back to {}?", capitalize(&version_label(previous))),
         "Your computer starts this version the next time that you restart. Your files and apps stay. \
          System settings return to how they were in that version.",
     )
@@ -122,7 +122,7 @@ pub fn go_back_confirm(previous: &Version) -> Message {
 /// Said after going back is set up.
 pub fn go_back_done() -> Message {
     msg(
-        "Ready to go back",
+        "Ready to Go Back",
         "Restart your computer to finish. You can undo this until you restart.",
     )
 }
@@ -131,35 +131,35 @@ pub fn go_back_done() -> Message {
 pub fn failure(what: Failure) -> Message {
     match what {
         Failure::Status => msg(
-            "Could not read your system",
+            "Could Not Read Your System",
             "Try again. If this stays, ask for help and copy the system information.",
         ),
         Failure::Check => msg(
-            "Could not check for updates",
+            "Could Not Check for Updates",
             "Make sure that you are online, then try again.",
         ),
         Failure::Update => msg(
-            "Could not install the update",
+            "Could Not Install the Update",
             "Your computer is unchanged and still works. Make sure that you are online, then try again.",
         ),
         Failure::GoBack => msg(
-            "Could not go back",
+            "Could Not Go Back",
             "Your computer is unchanged and still works. Try again, or ask for help.",
         ),
         Failure::Restart => msg(
-            "Could not restart",
+            "Could Not Restart",
             "Restart from the power menu of your desktop to finish the change.",
         ),
         Failure::Busy => msg(
-            "Your computer is busy with an update",
+            "Your Computer Is Busy with an Update",
             "Wait a few minutes, then try again.",
         ),
         Failure::NotAllowed => msg(
-            "Permission needed",
+            "Permission Needed",
             "An administrator must allow this change.",
         ),
         Failure::NoHelper => msg(
-            "This app cannot reach the system service",
+            "The System Service Does Not Answer",
             "Restart your computer and try again. If this stays, ask for help and copy the system information.",
         ),
     }
@@ -309,15 +309,15 @@ mod tests {
     #[test]
     fn up_to_date_needs_a_check() {
         let state = fixture("up-to-date.json");
-        assert_eq!(update_headline(&state, true).title, "Up to date");
-        assert_eq!(update_headline(&state, false).title, "No update found yet");
+        assert_eq!(update_headline(&state, true).title, "Up to Date");
+        assert_eq!(update_headline(&state, false).title, "Not Checked Yet");
     }
 
     #[test]
     fn staged_update_says_restart() {
         let state = fixture("update-staged.json");
         let m = update_headline(&state, true);
-        assert_eq!(m.title, "Update ready");
+        assert_eq!(m.title, "Update Ready");
         assert!(m.body.contains("Restart"));
     }
 
