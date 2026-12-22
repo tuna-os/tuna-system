@@ -24,7 +24,7 @@ Never post account credentials or API keys in issues or pull requests.
 | Updates | Check for an update. Download and install it. Restart to finish. |
 | Previous Version | Go back: start the previous version at the next restart. Undo that before you restart. |
 
-When the app cannot read the system, each page says so and offers another try. When a check or an install fails, a banner says so. The CI `screenshots` job draws and checks both.
+When the app cannot read the system, each page says so and offers another try. When the computer has no TunaOS update service, each page says that instead, and offers no other try. When a check or an install fails, a banner says so. The CI `screenshots` job draws and checks all three.
 
 You can close the window during an install. The install continues, and a notification says so. When it ends, a notification says that the update is ready, with a **Restart** button, or that it failed. **Restart** opens the app, which asks before it restarts. If you open the app during the install, it shows the install. The CI `screenshots` job checks this against the scripted test helper. On a real desktop it is unproven.
 

@@ -24,6 +24,8 @@ pub enum Scenario {
     Offline,
     /// The initial status call fails.
     StatusFailure,
+    /// A computer without the system service.
+    NotInstalled,
     /// A computer with no image tools.
     NotImage,
     /// A new install: nothing to go back to.
@@ -41,6 +43,7 @@ impl Scenario {
             "up-to-date" => Scenario::UpToDate,
             "offline" => Scenario::Offline,
             "status-failure" => Scenario::StatusFailure,
+            "not-installed" => Scenario::NotInstalled,
             "not-image" => Scenario::NotImage,
             "no-previous" => Scenario::NoPrevious,
             "background" => Scenario::Background,
@@ -142,6 +145,21 @@ pub fn run(ctl: Rc<Controller>, dir: PathBuf, scenario: Scenario) {
                 assert!(!has_icon(ctl.window.upcast_ref(), "dialog-error-symbolic"));
                 until(|| !ctl.is_busy()).await;
                 assert!(ctl.has_failure());
+            }
+            Scenario::NotInstalled => {
+                assert!(ctl.has_failure());
+                shoot(&ctl, &dir, "not-installed-overview");
+                // Another try cannot help, so no page offers one.
+                for (page, button, name) in [
+                    (Page::Updates, ctl.update_button(), "not-installed-updates"),
+                    (Page::GoBack, ctl.go_back_button(), "not-installed-go-back"),
+                ] {
+                    ctl.show_page(page);
+                    pause(500).await;
+                    assert!(has_icon(ctl.window.upcast_ref(), "dialog-error-symbolic"));
+                    assert!(!button.is_visible());
+                    shoot(&ctl, &dir, name);
+                }
             }
             Scenario::NotImage => {
                 shoot(&ctl, &dir, "not-image-overview");

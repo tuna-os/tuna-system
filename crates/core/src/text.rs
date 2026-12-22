@@ -178,6 +178,10 @@ pub fn failure(what: Failure) -> Message {
             "The System Service Does Not Answer",
             "Restart your computer and try again. If this stays, ask for help and copy the system information.",
         ),
+        Failure::NotInstalled => msg(
+            "This computer has no TunaOS update service",
+            "This app needs that service to look at your system and update it. The service comes with the system, not with this app.",
+        ),
     }
 }
 
@@ -190,7 +194,17 @@ pub enum Failure {
     Restart,
     Busy,
     NotAllowed,
+    /// The system service is there, but does not answer.
     NoHelper,
+    /// This computer does not have the system service.
+    NotInstalled,
+}
+
+impl Failure {
+    /// Asking again can help. It cannot add a service that is not installed.
+    pub fn can_try_again(self) -> bool {
+        self != Failure::NotInstalled
+    }
 }
 
 fn capitalize(s: &str) -> String {
@@ -314,6 +328,7 @@ mod tests {
             Failure::Busy,
             Failure::NotAllowed,
             Failure::NoHelper,
+            Failure::NotInstalled,
         ] {
             let m = failure(f);
             all.push(m.title);
@@ -325,6 +340,16 @@ mod tests {
                 assert!(!lower.contains(word), "`{word}` in: {text}");
             }
         }
+    }
+
+    #[test]
+    fn a_missing_service_offers_no_restart_and_no_other_try() {
+        let m = failure(Failure::NotInstalled);
+        assert_ne!(m, failure(Failure::NoHelper));
+        assert!(!m.body.to_lowercase().contains("restart"));
+        assert!(!Failure::NotInstalled.can_try_again());
+        assert!(Failure::NoHelper.can_try_again());
+        assert!(Failure::Status.can_try_again());
     }
 
     #[test]
