@@ -101,14 +101,14 @@ pub fn go_back_message(state: &SystemState) -> Message {
             "You Run an Earlier Version",
             format!(
                 "Your computer keeps {} too, which is newer, and can start it again. \
-                 Your files, apps and accounts stay as they are.",
+                 Your files and apps stay as they are.",
                 version_label(v)
             ),
         ),
         GoBack::Available(v) => {
             let mut body = format!(
                 "Your computer can start {} again. \
-                 Your files, apps and accounts stay as they are. \
+                 Your files and apps stay as they are. \
                  An automatic update can bring the newer version back later.",
                 version_label(v)
             );
@@ -154,7 +154,7 @@ pub fn go_back_confirm(kept: &Version, newer: bool) -> Message {
     msg(
         title,
         "Your computer starts this version the next time that you restart. Your files and apps stay. \
-         System settings return to how they were in that version.",
+         System settings, user accounts and passwords return to how they were in that version.",
     )
 }
 
@@ -403,6 +403,21 @@ mod tests {
     fn going_back_warns_about_the_waiting_update() {
         let state = fixture("update-staged.json");
         assert!(go_back_message(&state).body.contains("dropped"));
+    }
+
+    /// Accounts are system settings. One that is newer than the kept version is
+    /// gone after the restart, so no page may promise that accounts stay, and
+    /// the question must name them.
+    #[test]
+    fn the_question_warns_about_accounts() {
+        let state = fixture("up-to-date.json");
+        assert!(!go_back_message(&state).body.contains("accounts"));
+        let SystemState::Managed(m) = &state else {
+            panic!("a managed system");
+        };
+        for newer in [false, true] {
+            assert!(go_back_confirm(&m.running, newer).body.contains("accounts"));
+        }
     }
 
     #[test]
