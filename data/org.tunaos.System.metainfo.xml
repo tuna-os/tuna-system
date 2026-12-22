@@ -6,19 +6,56 @@
   <name>TunaOS System</name>
   <summary>See your version, check for updates and go back</summary>
   <description>
-    <p>One window, the same on every desktop. See which version of TunaOS you run, check for an update, restart to finish it, and go back to the previous version if something is wrong.</p>
+    <p>See which version of TunaOS you run and keep it up to date, on every TunaOS desktop.</p>
+    <ul>
+      <li>Check for an update, install it, and restart when it suits you</li>
+      <li>Go back to the previous version if something is wrong</li>
+      <li>Copy your system information when you ask for help</li>
+    </ul>
+    <p>TunaOS System needs TunaOS, or another system that includes its update service.</p>
   </description>
   <launchable type="desktop-id">org.tunaos.System.desktop</launchable>
   <url type="homepage">https://github.com/tuna-os/tuna-system</url>
   <url type="bugtracker">https://github.com/tuna-os/tuna-system/issues</url>
+  <url type="vcs-browser">https://github.com/tuna-os/tuna-system</url>
   <developer id="org.tunaos">
     <name>The TunaOS team</name>
   </developer>
+  <branding>
+    <color type="primary" scheme_preference="light">#99c1f1</color>
+    <color type="primary" scheme_preference="dark">#1a5fb4</color>
+  </branding>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <screenshots>
+    <screenshot type="default">
+      <caption>See your system at a glance</caption>
+      <image>https://raw.githubusercontent.com/tuna-os/tuna-system/main/docs/screenshots/overview.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Install an update</caption>
+      <image>https://raw.githubusercontent.com/tuna-os/tuna-system/main/docs/screenshots/updates.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Go back to the previous version</caption>
+      <image>https://raw.githubusercontent.com/tuna-os/tuna-system/main/docs/screenshots/go-back.png</image>
+    </screenshot>
+  </screenshots>
   <content_rating type="oars-1.1"/>
   <provides>
     <binary>tuna-system</binary>
   </provides>
   <releases>
-    <release version="0.1.0" date="2026-11-29"/>
+    <release version="0.1.0" date="2026-11-29">
+      <description>
+        <p>First release: your version, updates, and going back.</p>
+      </description>
+    </release>
   </releases>
 </component>

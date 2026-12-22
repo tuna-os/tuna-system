@@ -1,6 +1,6 @@
 # TunaOS System roadmap
 
-**Last updated**: 2026-11-29 | **Maintainer**: tuna-os
+**Last updated**: 2026-12-22 | **Maintainer**: tuna-os
 
 ## Mission
 
@@ -19,7 +19,9 @@ The design and the reasons are in [docs/SYSTEM-GUI.md in tunaOS](https://github.
 | Priority | Item | Status |
 |----------|------|--------|
 | P0 | Run the helper and the app on a real booted TunaOS image | ⬜ Not started |
-| P0 | Flatpak manifest and a build in CI (no publishing) | ⬜ Not started |
+| P0 | Flatpak manifest and a build in CI (no publishing) | ✅ Done |
+| P0 | Put the helper in a TunaOS image; without it the app can only say that it cannot read the system | ⬜ Not started |
+| P1 | First release: a tag, and the release workflow run on it (the owner approves each) | ⬜ Not started |
 | P1 | Disk protection page: encryption, recovery key slot, TPM, Secure Boot | ⬜ Not started |
 | P1 | Pause or resume automatic updates | ⬜ Not started |
 | P2 | Update notice in the panel or tray | ⬜ Not started |
