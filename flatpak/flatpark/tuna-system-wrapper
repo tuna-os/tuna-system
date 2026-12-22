@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs the program that apply_extra unpacked.
+exec /app/extra/tuna-system/bin/tuna-system "$@"

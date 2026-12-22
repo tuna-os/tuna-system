@@ -1,0 +1,23 @@
+id: org.tunaos.System
+name: TunaOS System
+summary: See your version, check for updates and go back
+website: https://github.com/tuna-os/tuna-system
+source_url: https://github.com/tuna-os/tuna-system
+build:
+  manifest: org.tunaos.System.yml
+  branch: stable
+  mode: extra-data
+  arches: [x86_64]
+catalog:
+  category: System
+  upstream_approved: true
+  tags:
+    - TunaOS
+    - Updates
+    - GNOME
+update:
+  command: ./resolve-update.sh
+upstream:
+  manifest: flatpak/org.tunaos.System.json
+policy:
+  proprietary: false
