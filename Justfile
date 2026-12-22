@@ -51,5 +51,5 @@ screenshots out="target/screenshots":
 # Run the app against the scripted test helper, with a window.
 demo:
     cargo build --features tuna-system-helper/mock -p tuna-system-helper -p tuna-system
-    XDG_DATA_DIRS="$PWD/data/icons:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" TUNA_SYSTEM_ROOT="$PWD/tests/fixtures/root-bonito" \
+    XDG_DATA_DIRS="$PWD/data:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" TUNA_SYSTEM_ROOT="$PWD/tests/fixtures/root-bonito" \
         dbus-run-session -- bash -c 'target/debug/tuna-system-mock-helper & sleep 1; TUNA_SYSTEM_BUS=session target/debug/tuna-system'

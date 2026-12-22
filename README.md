@@ -20,9 +20,9 @@ Never post account credentials or API keys in issues or pull requests.
 
 | Page | What you can do |
 |---|---|
-| Overview | See the name, version, build date and fingerprint of your system. See if an update waits. Copy system information for a request for help. |
+| Overview | See if an update waits, and open Updates from there. See the name, version, build date and fingerprint of your system. Copy system information for a request for help. |
 | Updates | Check for an update. Download and install it. Restart to finish. |
-| Go back | Start the previous version at the next restart. Undo that before you restart. |
+| Previous Version | Go back: start the previous version at the next restart. Undo that before you restart. |
 
 When the app cannot read the system, each page says so and offers another try. When the computer has no TunaOS update service, each page says that instead, and offers no other try. When a check or an install fails, a banner says so. The CI `screenshots` job draws and checks all three.
 
