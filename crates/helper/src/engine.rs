@@ -65,6 +65,8 @@ impl Operation {
 pub enum Error {
     #[error("not allowed: {0}")]
     NotAllowed(String),
+    #[error("cancelled")]
+    Cancelled,
     #[error("another operation is running")]
     Busy,
     #[error("bootc is not installed")]
@@ -127,6 +129,7 @@ impl Engine {
             .check(sender, op.action())
             .await
             .map_err(|d| match d {
+                Denied::Dismissed => Error::Cancelled,
                 Denied::NotAuthorized => Error::NotAllowed("not authorized".into()),
                 Denied::Unreachable(why) => Error::NotAllowed(why),
             })?;
@@ -315,6 +318,15 @@ mod tests {
         let e = engine(Err(Denied::NotAuthorized), s);
         let err = e.run(":1.5", Operation::GoBack, &()).await.unwrap_err();
         assert!(matches!(err, Error::NotAllowed(_)));
+        assert!(args(&calls).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_closed_password_dialog_cancels_the_call() {
+        let (s, calls) = script();
+        let e = engine(Err(Denied::Dismissed), s);
+        let err = e.run(":1.5", Operation::Install, &()).await.unwrap_err();
+        assert_eq!(err, Error::Cancelled);
         assert!(args(&calls).is_empty());
     }
 

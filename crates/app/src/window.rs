@@ -625,6 +625,7 @@ impl Controller {
                 failure: Failure::Status,
                 detail: e.to_string(),
                 not_image: false,
+                cancelled: false,
             })
         });
         {
@@ -637,6 +638,8 @@ impl Controller {
                         m.checked = true;
                     }
                 }
+                // With no state yet there is nothing else to show than why.
+                Err(e) if e.cancelled && m.state.is_some() => {}
                 Err(e) if e.not_image => m.state = Some(SystemState::NotImage),
                 Err(e) => m.failure = Some((e.failure, e.detail)),
             }

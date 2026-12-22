@@ -15,6 +15,7 @@ pub enum DbusError {
     #[zbus(error)]
     ZBus(zbus::Error),
     NotAllowed(String),
+    Cancelled(String),
     Busy(String),
     NotImage(String),
     Failed(String),
@@ -24,6 +25,7 @@ impl From<Error> for DbusError {
     fn from(e: Error) -> Self {
         match e {
             Error::NotAllowed(m) => DbusError::NotAllowed(m),
+            Error::Cancelled => DbusError::Cancelled(e.to_string()),
             Error::Busy => DbusError::Busy(e.to_string()),
             Error::NotImage => DbusError::NotImage(e.to_string()),
             Error::Failed(m) => DbusError::Failed(m),
