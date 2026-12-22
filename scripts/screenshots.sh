@@ -11,6 +11,11 @@ mkdir -p "$out"
 run_scenario() { # scenario helper-flags...
 	local scenario="$1"
 	shift
+	# A computer without the service: nothing owns the name on the bus.
+	if [ "$scenario" = not-installed ]; then
+		TUNA_SYSTEM_BUS=session timeout 200 "$bin/tuna-system" --screenshots "$out" --scenario "$scenario"
+		return
+	fi
 	"$bin/tuna-system-mock-helper" "$@" &
 	local helper=$!
 	trap 'kill $helper 2>/dev/null || true' RETURN
@@ -29,7 +34,7 @@ export XDG_DATA_DIRS="$root/data/icons:${XDG_DATA_DIRS:-/usr/local/share:/usr/sh
 export LC_ALL=C.UTF-8
 export TUNA_SYSTEM_ROOT="$root/tests/fixtures/root-bonito" XDG_CURRENT_DESKTOP=GNOME
 
-for spec in "happy" "up-to-date --up-to-date" "offline --offline" "status-failure --status-failure" "not-image --no-bootc" "no-previous --no-previous"; do
+for spec in "happy" "up-to-date --up-to-date" "offline --offline" "status-failure --status-failure" "not-installed" "not-image --no-bootc" "no-previous --no-previous"; do
 	# shellcheck disable=SC2086
 	set -- $spec
 	scenario="$1"

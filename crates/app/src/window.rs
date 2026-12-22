@@ -933,7 +933,7 @@ impl Controller {
 }
 
 /// A page before the first answer: still looking, or the reason that there is
-/// no answer with a button to try again.
+/// no answer, with a button to try again when that can help.
 fn draw_no_state(
     m: &Model,
     status: &adw::StatusPage,
@@ -943,7 +943,7 @@ fn draw_no_state(
 ) {
     let failed = m.failure.as_ref().filter(|_| m.busy.is_none());
     spinner.set_visible(failed.is_none());
-    primary.set_visible(failed.is_some());
+    primary.set_visible(failed.is_some_and(|(failure, _)| failure.can_try_again()));
     secondary.set_visible(failed.is_some());
     match failed {
         Some((failure, _)) => {

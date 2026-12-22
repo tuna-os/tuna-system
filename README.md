@@ -24,7 +24,7 @@ Never post account credentials or API keys in issues or pull requests.
 | Updates | Check for an update. Download and install it. Restart to finish. |
 | Go back | Start the previous version at the next restart. Undo that before you restart. |
 
-When the app cannot read the system, each page says so and offers another try. When a check or an install fails, a banner says so. The CI `screenshots` job draws and checks both.
+When the app cannot read the system, each page says so and offers another try. When the computer has no TunaOS update service, each page says that instead, and offers no other try. When a check or an install fails, a banner says so. The CI `screenshots` job draws and checks all three.
 
 We designed the pages for disk protection (recovery key, TPM, Secure Boot). They are not built yet.
 Refer to [docs/SYSTEM-GUI.md in tunaOS](https://github.com/tuna-os/tunaOS/blob/main/docs/SYSTEM-GUI.md) for the design and the reasons.

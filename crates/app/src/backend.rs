@@ -107,7 +107,9 @@ fn map_error(call: Call, mut err: glib::Error) -> CallError {
         Some(error::BUSY) => Failure::Busy,
         Some(error::NOT_IMAGE) => Failure::Check,
         Some(error::FAILED) => call.failure(),
-        // The service is not there, or died: the bus says so in its own words.
+        // Nothing on this computer can provide the service.
+        Some("org.freedesktop.DBus.Error.ServiceUnknown") => Failure::NotInstalled,
+        // The service did not start, or died: the bus says so in its own words.
         Some(n) if n.starts_with("org.freedesktop.DBus.Error.") => Failure::NoHelper,
         _ => call.failure(),
     };
@@ -137,4 +139,32 @@ pub async fn restart() -> Result<(), String> {
         .await
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the app says when the bus answers a call with this error name.
+    fn failure_of(name: &str) -> Failure {
+        let err = gio::DBusError::new_for_dbus_error(name, "a detail");
+        map_error(Call::GetStatus, err).failure
+    }
+
+    #[test]
+    fn a_missing_service_is_not_a_silent_one() {
+        assert_eq!(
+            failure_of("org.freedesktop.DBus.Error.ServiceUnknown"),
+            Failure::NotInstalled
+        );
+        for name in ["NoReply", "TimedOut", "Spawn.ChildExited", "AccessDenied"] {
+            assert_eq!(
+                failure_of(&format!("org.freedesktop.DBus.Error.{name}")),
+                Failure::NoHelper,
+                "{name}"
+            );
+        }
+        assert_eq!(failure_of(error::FAILED), Failure::Status);
+        assert_eq!(failure_of(error::BUSY), Failure::Busy);
+    }
 }
