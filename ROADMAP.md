@@ -10,7 +10,7 @@ The typical user never opens a terminal.
 
 ## Current status
 
-We have not tagged a first release. The app has three pages (Overview, Updates, Go back).
+We have not tagged a first release. The app has three pages (Overview, Updates, Previous Version).
 We publish nothing and no image ships it yet.
 The design and the reasons are in [docs/SYSTEM-GUI.md in tunaOS](https://github.com/tuna-os/tunaOS/blob/main/docs/SYSTEM-GUI.md).
 

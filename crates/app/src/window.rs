@@ -46,7 +46,7 @@ impl Page {
         match self {
             Page::Overview => "Overview",
             Page::Updates => "Updates",
-            Page::GoBack => "Go back",
+            Page::GoBack => "Previous Version",
         }
     }
 
@@ -54,7 +54,7 @@ impl Page {
         match self {
             Page::Overview => "computer-symbolic",
             Page::Updates => "software-update-available-symbolic",
-            Page::GoBack => "edit-undo-symbolic",
+            Page::GoBack => "document-open-recent-symbolic",
         }
     }
 }
@@ -136,7 +136,6 @@ struct OverviewPage {
 struct UpdatesPage {
     root: adw::ToolbarView,
     status: adw::StatusPage,
-    spinner: gtk::Spinner,
     primary: gtk::Button,
     secondary: gtk::Button,
 }
@@ -144,7 +143,6 @@ struct UpdatesPage {
 struct GoBackPage {
     root: adw::ToolbarView,
     status: adw::StatusPage,
-    spinner: gtk::Spinner,
     primary: gtk::Button,
     secondary: gtk::Button,
 }
@@ -176,13 +174,16 @@ fn flat() -> gtk::Button {
     b
 }
 
-fn spinner() -> gtk::Spinner {
-    gtk::Spinner::builder()
-        .width_request(48)
-        .height_request(48)
-        .halign(gtk::Align::Center)
-        .visible(false)
-        .build()
+/// Puts a spinner where the icon of a status page is.
+fn show_spinner(status: &adw::StatusPage) {
+    status.set_paintable(Some(&adw::SpinnerPaintable::new(Some(status))));
+}
+
+/// Shows an icon there again. The status page keeps the small spinner layout
+/// unless the paintable goes first.
+fn show_icon(status: &adw::StatusPage, name: &str) {
+    status.set_paintable(gtk::gdk::Paintable::NONE);
+    status.set_icon_name(Some(name));
 }
 
 fn clamp(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
@@ -205,31 +206,35 @@ impl OverviewPage {
     fn new() -> Self {
         let headline_icon = gtk::Image::from_icon_name("content-loading-symbolic");
         headline_icon.set_pixel_size(32);
-        let headline = adw::ActionRow::builder().build();
+        let headline = adw::ActionRow::builder()
+            .activatable(true)
+            .tooltip_text("Open Updates")
+            .build();
         headline.add_prefix(&headline_icon);
+        headline.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
         let status_group = adw::PreferencesGroup::new();
         status_group.add(&headline);
 
         let name = action_row("System");
         let version = action_row("Version");
-        let built = action_row("Built on");
+        let built = action_row("Built On");
         let source = action_row("Image");
-        let fingerprint = action_row("Image fingerprint");
+        let fingerprint = action_row("Image Fingerprint");
         let copy_fingerprint = gtk::Button::builder()
             .icon_name("edit-copy-symbolic")
             .valign(gtk::Align::Center)
-            .tooltip_text("Copy the whole fingerprint")
+            .tooltip_text("Copy Fingerprint")
             .build();
         copy_fingerprint.add_css_class("flat");
         fingerprint.add_suffix(&copy_fingerprint);
         let system_group = adw::PreferencesGroup::builder()
-            .title("Your system")
+            .title("Your System")
             .build();
         for row in [&name, &version, &built, &source, &fingerprint] {
             system_group.add(row);
         }
 
-        let copy_info = pill("Copy system information", false);
+        let copy_info = pill("Copy System Information", false);
         copy_info.set_halign(gtk::Align::Start);
         copy_info.set_tooltip_text(Some(
             "Copies facts about your system that you can paste into a request for help. It holds no names or passwords.",
@@ -256,11 +261,9 @@ impl OverviewPage {
 
 impl UpdatesPage {
     fn new() -> Self {
-        let spinner = spinner();
-        let primary = pill("Check for updates", true);
+        let primary = pill("Check for Updates", true);
         let secondary = flat();
         let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        buttons.append(&spinner);
         buttons.append(&primary);
         buttons.append(&secondary);
         let status = adw::StatusPage::builder()
@@ -272,7 +275,6 @@ impl UpdatesPage {
         UpdatesPage {
             root,
             status,
-            spinner,
             primary,
             secondary,
         }
@@ -281,11 +283,9 @@ impl UpdatesPage {
 
 impl GoBackPage {
     fn new() -> Self {
-        let spinner = spinner();
-        let primary = pill("Go back", false);
+        let primary = pill("Go Back", false);
         let secondary = flat();
         let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        buttons.append(&spinner);
         buttons.append(&primary);
         buttons.append(&secondary);
         let status = adw::StatusPage::builder()
@@ -297,7 +297,6 @@ impl GoBackPage {
         GoBackPage {
             root,
             status,
-            spinner,
             primary,
             secondary,
         }
@@ -335,7 +334,8 @@ impl Controller {
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .menu_model(&gio_menu())
-            .tooltip_text("Main menu")
+            .tooltip_text("Main Menu")
+            .primary(true)
             .build();
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.pack_end(&menu_button);
@@ -424,6 +424,11 @@ impl Controller {
 
         let me = self.clone();
         self.overview
+            .headline
+            .connect_activated(move |_| me.show_page(Page::Updates));
+
+        let me = self.clone();
+        self.overview
             .copy_info
             .connect_clicked(move |_| me.copy_system_info());
 
@@ -457,14 +462,19 @@ impl Controller {
             .secondary
             .connect_clicked(move |_| me.on_go_back_secondary());
 
-        let action = gtk::gio::SimpleAction::new("copy-info", None);
-        let me = self.clone();
-        action.connect_activate(move |_, _| me.copy_system_info());
-        self.window.add_action(&action);
-        let action = gtk::gio::SimpleAction::new("about", None);
-        let me = self.clone();
-        action.connect_activate(move |_, _| me.about());
-        self.window.add_action(&action);
+        let action = |name: &str, run: fn(&Rc<Self>)| {
+            let action = gtk::gio::SimpleAction::new(name, None);
+            let me = self.clone();
+            action.connect_activate(move |_, _| run(&me));
+            self.window.add_action(&action);
+        };
+        action("copy-info", |me| me.copy_system_info());
+        action("about", |me| me.about());
+        action("shortcuts", |me| me.shortcuts());
+        action("check", |me| {
+            me.show_page(Page::Updates);
+            me.check();
+        });
 
         // Closing the window ends the app. During an install, hide the window
         // instead: the app stays to say how the install ended, and opening it
@@ -679,7 +689,7 @@ impl Controller {
     fn confirm_go_back(self: &Rc<Self>, previous: tuna_system_core::Version) {
         let m = text::go_back_confirm(&previous);
         let dialog = adw::AlertDialog::new(Some(&m.title), Some(&m.body));
-        dialog.add_responses(&[("cancel", "Cancel"), ("go-back", "Go back")]);
+        dialog.add_responses(&[("cancel", "Cancel"), ("go-back", "Go Back")]);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
         let me = self.clone();
@@ -696,12 +706,12 @@ impl Controller {
 
     fn confirm_restart(self: &Rc<Self>) {
         let dialog = adw::AlertDialog::new(
-            Some("Restart now?"),
+            Some("Restart Now?"),
             Some(
                 "Save your work and close your documents first. Your computer restarts and finishes the change.",
             ),
         );
-        dialog.add_responses(&[("later", "Not now"), ("restart", "Restart")]);
+        dialog.add_responses(&[("later", "Not Now"), ("restart", "Restart")]);
         dialog.set_response_appearance("restart", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("later"));
         dialog.set_close_response("later");
@@ -787,10 +797,31 @@ impl Controller {
             .application_name("TunaOS System")
             .application_icon(APP_ID)
             .version(env!("CARGO_PKG_VERSION"))
-            .developer_name("The TunaOS team")
+            .comments("Your version, updates and the way back, in one window.")
+            .developer_name("TunaOS")
+            .copyright("© 2026 The TunaOS team")
             .license_type(gtk::License::Apache20)
             .website("https://github.com/tuna-os/tuna-system")
+            .issue_url("https://github.com/tuna-os/tuna-system/issues")
+            .debug_info(self.system_info_text())
+            .debug_info_filename("tunaos-system-information.txt")
             .build();
+        dialog.present(Some(&self.window));
+    }
+
+    fn shortcuts(&self) {
+        let section = adw::ShortcutsSection::new(None);
+        for (title, accelerator) in [
+            ("Check for Updates", "<Control>r"),
+            ("Copy System Information", "<Control><Shift>c"),
+            ("Keyboard Shortcuts", "<Control>question"),
+            ("Close Window", "<Control>w"),
+            ("Quit", "<Control>q"),
+        ] {
+            section.add(adw::ShortcutsItem::new(title, accelerator));
+        }
+        let dialog = adw::ShortcutsDialog::new();
+        dialog.add(section);
         dialog.present(Some(&self.window));
     }
 
@@ -850,6 +881,20 @@ impl Controller {
             }
         };
         p.headline_icon.set_icon_name(Some(icon));
+        let color = match icon {
+            "object-select-symbolic" => Some("success"),
+            "dialog-error-symbolic" => Some("error"),
+            "software-update-urgent-symbolic" | "software-update-available-symbolic" => {
+                Some("accent")
+            }
+            _ => None,
+        };
+        for class in ["success", "error", "accent"] {
+            p.headline_icon.remove_css_class(class);
+        }
+        if let Some(class) = color {
+            p.headline_icon.add_css_class(class);
+        }
         p.headline.set_title(&title);
         p.headline.set_subtitle(&body);
 
@@ -884,32 +929,27 @@ impl Controller {
 
     fn render_updates(&self, m: &Model) {
         let p = &self.updates;
-        let wait = "This can take a few minutes. You can keep working.".to_string();
         let working = match m.busy {
-            Some(Busy::Checking) => Some(("Checking for updates…".to_string(), wait)),
+            Some(Busy::Checking) => Some(("Checking for updates…".to_string(), None)),
             Some(Busy::Installing) => {
                 let msg = text::installing();
-                Some((msg.title, msg.body))
+                Some((msg.title, Some(msg.body)))
             }
-            Some(Busy::GoingBack) => Some(("Getting ready to go back…".to_string(), wait)),
+            Some(Busy::GoingBack) => Some(("Getting ready to go back…".to_string(), None)),
             _ => None,
         };
         if let Some((title, body)) = working {
-            p.spinner.set_visible(true);
-            p.spinner.start();
-            p.status.set_icon_name(None);
+            show_spinner(&p.status);
             p.status.set_title(&title);
-            p.status.set_description(Some(&body));
+            p.status.set_description(body.as_deref());
             p.primary.set_visible(false);
             p.secondary.set_visible(false);
             return;
         }
-        p.spinner.stop();
-        p.spinner.set_visible(false);
 
         p.primary.set_sensitive(true);
         let Some(state) = &m.state else {
-            draw_no_state(m, &p.status, &p.spinner, &p.primary, &p.secondary);
+            draw_no_state(m, &p.status, &p.primary, &p.secondary);
             return;
         };
         let msg = text::update_headline(state, m.checked);
@@ -920,32 +960,33 @@ impl Controller {
         match state {
             SystemState::Managed(mg) => match &mg.update {
                 UpdateState::Ready(_) => {
-                    p.status
-                        .set_icon_name(Some("software-update-urgent-symbolic"));
-                    p.primary.set_label("Restart now…");
+                    show_icon(&p.status, "software-update-urgent-symbolic");
+                    p.primary.set_label("Restart Now…");
                 }
                 UpdateState::Available(_) => {
-                    p.status
-                        .set_icon_name(Some("software-update-available-symbolic"));
-                    p.primary.set_label("Download and install");
-                    p.secondary.set_label("Check again");
+                    show_icon(&p.status, "software-update-available-symbolic");
+                    p.primary.set_label("Download and Install");
+                    p.secondary.set_label("Check Again");
                     p.secondary.set_visible(true);
                 }
                 UpdateState::NoneKnown => {
-                    p.status.set_icon_name(Some(if m.checked {
-                        "object-select-symbolic"
-                    } else {
-                        "software-update-available-symbolic"
-                    }));
+                    show_icon(
+                        &p.status,
+                        if m.checked {
+                            "object-select-symbolic"
+                        } else {
+                            "software-update-available-symbolic"
+                        },
+                    );
                     p.primary.set_label(if m.checked {
-                        "Check again"
+                        "Check Again"
                     } else {
-                        "Check for updates"
+                        "Check for Updates"
                     });
                 }
             },
             _ => {
-                p.status.set_icon_name(Some("dialog-information-symbolic"));
+                show_icon(&p.status, "dialog-information-symbolic");
                 p.primary.set_visible(false);
             }
         }
@@ -956,27 +997,24 @@ impl Controller {
         let Some(state) = &m.state else {
             p.primary.set_sensitive(true);
             p.secondary.set_sensitive(true);
-            draw_no_state(m, &p.status, &p.spinner, &p.primary, &p.secondary);
+            draw_no_state(m, &p.status, &p.primary, &p.secondary);
             return;
         };
-        p.spinner.stop();
-        p.spinner.set_visible(false);
         let msg = text::go_back_message(state);
         p.status.set_title(&msg.title);
         p.status.set_description(Some(&msg.body));
-        p.status.set_icon_name(Some("edit-undo-symbolic"));
+        show_icon(&p.status, "document-open-recent-symbolic");
         p.primary.set_visible(false);
         p.secondary.set_visible(false);
         if let SystemState::Managed(mg) = state {
             match &mg.previous {
-                GoBack::Available(v) => {
-                    p.primary
-                        .set_label(&format!("Go back to {}…", text::version_label(v)));
+                GoBack::Available(_) => {
+                    p.primary.set_label("Go Back…");
                     p.primary.remove_css_class("suggested-action");
                     p.primary.set_visible(true);
                 }
                 GoBack::Queued(_) => {
-                    p.primary.set_label("Restart now…");
+                    p.primary.set_label("Restart Now…");
                     p.primary.add_css_class("suggested-action");
                     p.primary.set_visible(true);
                     p.secondary.set_label("Undo");
@@ -1018,28 +1056,24 @@ impl Controller {
 fn draw_no_state(
     m: &Model,
     status: &adw::StatusPage,
-    spinner: &gtk::Spinner,
     primary: &gtk::Button,
     secondary: &gtk::Button,
 ) {
     let failed = m.failure.as_ref().filter(|_| m.busy.is_none());
-    spinner.set_visible(failed.is_none());
     primary.set_visible(failed.is_some());
     secondary.set_visible(failed.is_some());
     match failed {
         Some((failure, _)) => {
-            spinner.stop();
             let msg = text::failure(*failure);
-            status.set_icon_name(Some("dialog-error-symbolic"));
+            show_icon(status, "dialog-error-symbolic");
             status.set_title(&msg.title);
             status.set_description(Some(&msg.body));
-            primary.set_label("Try again");
+            primary.set_label("Try Again");
             primary.add_css_class("suggested-action");
             secondary.set_label("Details");
         }
         None => {
-            spinner.start();
-            status.set_icon_name(None);
+            show_spinner(status);
             status.set_title("Looking at your system…");
             status.set_description(None);
         }
@@ -1048,7 +1082,13 @@ fn draw_no_state(
 
 fn gio_menu() -> gtk::gio::Menu {
     let menu = gtk::gio::Menu::new();
-    menu.append(Some("Copy system information"), Some("win.copy-info"));
-    menu.append(Some("About TunaOS System"), Some("win.about"));
+    let system = gtk::gio::Menu::new();
+    system.append(Some("_Check for Updates"), Some("win.check"));
+    system.append(Some("Copy _System Information"), Some("win.copy-info"));
+    menu.append_section(None, &system);
+    let app = gtk::gio::Menu::new();
+    app.append(Some("_Keyboard Shortcuts"), Some("win.shortcuts"));
+    app.append(Some("_About TunaOS System"), Some("win.about"));
+    menu.append_section(None, &app);
     menu
 }
