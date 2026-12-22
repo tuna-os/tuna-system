@@ -6,5 +6,11 @@ Documentation=https://github.com/tuna-os/tuna-system
 Type=dbus
 BusName=org.tunaos.System1
 ExecStart=/usr/libexec/tuna-system-helper
+# bootc must write SELinux labels that the running policy does not know yet: a
+# new version can bring new ones. Only install_t may, and bootc gets there from
+# unconfined_t, not from the domain that a service has by default. Without this,
+# such an update fails with "fsetxattr(security.selinux): Invalid argument".
+# The - keeps the helper working on a system with another policy or none.
+SELinuxContext=-system_u:unconfined_r:unconfined_t:s0
 ProtectHome=yes
 PrivateTmp=yes

@@ -39,6 +39,7 @@ data-check:
     appstreamcli validate --no-net data/org.tunaos.System.metainfo.xml
     xmllint --noout data/org.tunaos.System.metainfo.xml data/org.tunaos.System1.policy data/org.tunaos.System1.conf
     python3 scripts/check-polkit-actions.py
+    python3 scripts/check-helper-unit.py
 
 build:
     cargo build --release --workspace
