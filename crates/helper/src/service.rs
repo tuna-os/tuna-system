@@ -123,3 +123,35 @@ impl System1 {
     #[zbus(signal)]
     async fn operation_changed(emitter: &SignalEmitter<'_>, name: &str) -> zbus::Result<()>;
 }
+
+#[cfg(test)]
+mod tests {
+    use zbus::DBusError as _;
+
+    use super::*;
+    use tuna_system_core::dbus::error;
+
+    // The app matches these names as strings, so they must be what goes on the bus.
+    #[test]
+    fn every_engine_error_has_the_name_the_app_reads() {
+        let cases = [
+            (Error::NotAllowed("why".into()), error::NOT_ALLOWED),
+            (Error::Cancelled, error::CANCELLED),
+            (Error::Busy, error::BUSY),
+            (Error::NotImage, error::NOT_IMAGE),
+            (Error::Failed("why".into()), error::FAILED),
+        ];
+        for (engine_error, name) in cases {
+            assert_eq!(DbusError::from(engine_error).name().as_str(), name);
+        }
+    }
+
+    #[test]
+    fn cancelled_and_busy_keep_their_message() {
+        for engine_error in [Error::Cancelled, Error::Busy] {
+            let message = engine_error.to_string();
+            let sent = DbusError::from(engine_error);
+            assert_eq!(sent.description(), Some(message.as_str()));
+        }
+    }
+}
