@@ -133,16 +133,10 @@ impl Engine {
                 Denied::NotAuthorized => Error::NotAllowed("not authorized".into()),
                 Denied::Unreachable(why) => Error::NotAllowed(why),
             })?;
-        {
-            let mut slot = self.current.lock().unwrap();
-            if slot.is_some() {
-                return Err(Error::Busy);
-            }
-            *slot = Some(op);
-        }
+        let slot = WorkSlot::take(&self.current, op).ok_or(Error::Busy)?;
         notify.changed(Some(op)).await;
         let result = self.work(op).await;
-        *self.current.lock().unwrap() = None;
+        drop(slot);
         notify.changed(None).await;
         result
     }
@@ -186,6 +180,28 @@ impl<'a> InFlight<'a> {
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Holds the one work slot. Dropping it frees the slot, also when the call is
+/// dropped halfway or panics.
+struct WorkSlot<'a>(&'a Mutex<Option<Operation>>);
+
+impl<'a> WorkSlot<'a> {
+    /// `None` when another operation holds the slot.
+    fn take(current: &'a Mutex<Option<Operation>>, op: Operation) -> Option<Self> {
+        let mut slot = current.lock().unwrap();
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(op);
+        Some(WorkSlot(current))
+    }
+}
+
+impl Drop for WorkSlot<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap() = None;
     }
 }
 
@@ -484,6 +500,24 @@ mod tests {
         }
         first.await.unwrap().unwrap();
         assert_eq!(e.current(), None);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_call_frees_the_slot() {
+        let (mut s, _) = script();
+        let gate = Arc::new(tokio::sync::Notify::new());
+        s.gate = Some(gate.clone());
+        let e = engine(Ok(()), s);
+        {
+            let mut call = std::pin::pin!(e.run(":1.5", Operation::Install, &()));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(call.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(e.current(), Some(Operation::Install));
+        }
+        assert_eq!(e.current(), None);
+        // A read makes one bootc call, so one permit lets it through.
+        gate.notify_one();
+        e.run(":1.6", Operation::Read, &()).await.unwrap();
     }
 
     #[test]
