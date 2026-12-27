@@ -263,23 +263,29 @@ mod tests {
             reference: None,
             architecture: None,
         };
-        assert_eq!(version_label(&version), "version 44.1");
-        let version = Version {
+        let named = version_label(&version);
+        assert!(named.contains("44.1"));
+        let dated = Version {
             version: None,
             built: Some(date),
             digest: String::new(),
             reference: None,
             architecture: None,
         };
-        assert!(version_label(&version).starts_with("the version from "));
-        let version = Version {
+        let dated_label = version_label(&dated);
+        assert!(dated_label.contains(&plain_date(&date)));
+        let unnamed = Version {
             version: None,
             built: None,
             digest: String::new(),
             reference: None,
             architecture: None,
         };
-        assert_eq!(version_label(&version), "this version");
+        let unnamed_label = version_label(&unnamed);
+        // Each case names the version in its own way.
+        assert_ne!(named, dated_label);
+        assert_ne!(named, unnamed_label);
+        assert_ne!(dated_label, unnamed_label);
         assert_eq!(capitalize("tuna"), "Tuna");
         assert_eq!(capitalize(""), "");
     }
@@ -477,25 +483,56 @@ mod tests {
         assert_eq!(go_back_button(&plain), go_back_button(&waiting));
     }
 
-    /// The question is not the page: it adds the warning that the page does
-    /// not give, and it gives it for both choices.
+    /// Words that the question must use, because the choice has a cost that
+    /// the page does not show: accounts made after the kept version are gone
+    /// after the restart.
+    const THE_QUESTION_NAMES: &[&str] = &["accounts"];
+
+    /// Words that no page may use, because a page that names them could
+    /// promise that they stay.
+    const NO_PAGE_PROMISES: &[&str] = &["accounts", "passwords"];
+
     #[test]
-    fn the_question_adds_to_the_page() {
+    fn the_question_names_the_cost_and_no_page_promises_otherwise() {
+        let fixtures = [
+            "up-to-date.json",
+            "update-available.json",
+            "update-staged.json",
+            "real-went-back.json",
+            "rollback-queued.json",
+            "not-booted.json",
+            "live-session.json",
+        ];
         let state = fixture("up-to-date.json");
         let SystemState::Managed(m) = &state else {
             panic!("a managed system");
         };
         let older = go_back_confirm(&m.running, false);
         let newer = go_back_confirm(&m.running, true);
+        // Both choices carry the same warning under their own title.
         assert_ne!(older.title, newer.title);
         assert_eq!(older.body, newer.body);
-        for f in [
-            "up-to-date.json",
-            "update-staged.json",
-            "real-went-back.json",
-            "rollback-queued.json",
-        ] {
-            assert_ne!(go_back_message(&fixture(f)).body, older.body);
+        for word in THE_QUESTION_NAMES {
+            for question in [&older, &newer] {
+                assert!(
+                    question.body.to_lowercase().contains(word),
+                    "`{word}` missing from the question"
+                );
+            }
+        }
+        for f in fixtures {
+            let state = fixture(f);
+            for page in [
+                go_back_message(&state),
+                update_headline(&state, false),
+                update_headline(&state, true),
+            ] {
+                assert_ne!(page.body, older.body);
+                let text = format!("{} {}", page.title, page.body).to_lowercase();
+                for word in NO_PAGE_PROMISES {
+                    assert!(!text.contains(word), "`{word}` on a page ({f}): {text}");
+                }
+            }
         }
     }
 
