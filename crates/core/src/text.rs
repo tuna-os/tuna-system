@@ -380,9 +380,25 @@ mod tests {
         }
     }
 
+    /// Words that advise a restart. A restart cannot add a service that the
+    /// system does not have, so the message about a missing service uses none.
+    const RESTART_ADVICE: &[&str] = &["restart"];
+
     #[test]
-    fn a_missing_service_offers_no_other_try() {
-        assert_ne!(failure(Failure::NotInstalled), failure(Failure::NoHelper));
+    fn a_missing_service_offers_no_restart_and_no_other_try() {
+        let m = failure(Failure::NotInstalled);
+        assert_ne!(m, failure(Failure::NoHelper));
+        let text = format!("{} {}", m.title, m.body).to_lowercase();
+        for word in RESTART_ADVICE {
+            assert!(!text.contains(word), "`{word}` in: {text}");
+        }
+        // The guard is not empty: other messages do advise a restart.
+        let advised = [Failure::NoHelper, Failure::Restart]
+            .map(failure)
+            .map(|m| format!("{} {}", m.title, m.body).to_lowercase());
+        for text in &advised {
+            assert!(RESTART_ADVICE.iter().any(|w| text.contains(w)));
+        }
         assert!(!Failure::NotInstalled.can_try_again());
         assert!(Failure::NoHelper.can_try_again());
         assert!(Failure::Status.can_try_again());
@@ -437,6 +453,10 @@ mod tests {
         );
     }
 
+    /// Words that the headline of a waiting update must use, because the
+    /// update only starts after the user restarts.
+    const READY_TELLS_TO: &[&str] = &["restart"];
+
     /// A waiting update is not "none known", and a check does not change it.
     #[test]
     fn a_staged_update_shows_the_same_whether_or_not_checked() {
@@ -460,6 +480,10 @@ mod tests {
                 .body
                 .contains(v.version.as_deref().unwrap())
         );
+        let text = update_headline(&ready, true).body.to_lowercase();
+        for word in READY_TELLS_TO {
+            assert!(text.contains(word), "`{word}` missing from: {text}");
+        }
     }
 
     #[test]
