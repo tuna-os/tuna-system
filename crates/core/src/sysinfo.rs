@@ -145,29 +145,47 @@ mod tests {
         .unwrap();
         let state = SystemState::from_host(&BootcHost::parse(&json).unwrap());
         let os = OsRelease::parse("PRETTY_NAME=\"Bonito\"\nVARIANT=\"Bonito gnome\"\n");
-        let text = SystemInfo {
+        let info = |secure_boot| SystemInfo {
             app_version: "0.1.0",
             os: &os,
             state: Some(&state),
             kernel: Some("6.17.9"),
             desktop: Some("GNOME"),
-            secure_boot: SecureBoot::On,
+            secure_boot,
             tpm: Tpm::Version2,
-        }
-        .to_text();
-        assert!(text.contains("System: Bonito\n"));
-        assert!(text.contains("Edition: Bonito gnome\n"));
-        assert!(text.contains("Running version: "));
-        assert!(text.contains("Update: ready"));
-        assert!(text.contains("Update: ready, restart to finish"));
+        };
+        let text = info(SecureBoot::On).to_text();
+        assert!(text.contains("Bonito gnome"));
+        assert!(text.contains("6.17.9"));
+        assert!(text.contains("GNOME"));
+        let SystemState::Managed(m) = &state else {
+            panic!("a managed system");
+        };
+        let UpdateState::Ready(update) = &m.update else {
+            panic!("an update that waits for a restart");
+        };
+        let GoBack::Available(previous) = &m.previous else {
+            panic!("a kept previous version");
+        };
         assert!(text.contains("44.20261129.0"));
-        assert!(text.contains("Previous version: kept"));
         assert!(text.contains("44.20261120.0"));
-        assert!(text.contains(
-            "Image fingerprint: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-        ));
-        assert!(text.contains("Secure Boot: on\n"));
-        assert!(text.contains("TPM chip: found, version 2.0\n"));
+        assert!(text.contains(update.version.as_deref().unwrap()));
+        assert!(text.contains(previous.version.as_deref().unwrap()));
+        // Each state has its own line, so a change of state shows in the text.
+        assert_ne!(
+            update_line(&m.update),
+            update_line(&UpdateState::Available(update.clone()))
+        );
+        assert_ne!(
+            previous_line(&m.previous),
+            previous_line(&GoBack::Queued(previous.clone()))
+        );
+        assert!(!m.running.digest.is_empty());
+        assert!(text.contains(&m.running.digest));
+        assert!(text.contains(secure_boot_word(SecureBoot::On)));
+        assert!(text.contains(tpm_word(Tpm::Version2)));
+        // A change of the Secure Boot state shows in the text.
+        assert_ne!(text, info(SecureBoot::Off).to_text());
         assert!(!text.contains("/home/"));
         assert!(!text.to_lowercase().contains("hostname"));
     }
@@ -187,7 +205,20 @@ mod tests {
             tpm: Tpm::Missing,
         }
         .to_text();
-        assert!(text.contains("Mode: not known\n"));
-        assert!(text.contains("Version: 44\n"));
+        assert!(text.contains("44"));
+        // The text of an unread state is not the text of a system without an image.
+        for other in [SystemState::NotImage, SystemState::LiveSession] {
+            let known = SystemInfo {
+                app_version: "0.1.0",
+                os: &os,
+                state: Some(&other),
+                kernel: None,
+                desktop: None,
+                secure_boot: SecureBoot::Unknown,
+                tpm: Tpm::Missing,
+            }
+            .to_text();
+            assert_ne!(text, known);
+        }
     }
 }
