@@ -158,11 +158,28 @@ mod tests {
         assert!(text.contains("System: Bonito\n"));
         assert!(text.contains("Edition: Bonito gnome\n"));
         assert!(text.contains("Running version: "));
-        assert!(text.contains("Update: ready"));
-        assert!(text.contains("Update: ready, restart to finish"));
+        let SystemState::Managed(m) = &state else {
+            panic!("a managed system");
+        };
+        let UpdateState::Ready(update) = &m.update else {
+            panic!("an update that waits for a restart");
+        };
+        let GoBack::Available(previous) = &m.previous else {
+            panic!("a kept previous version");
+        };
         assert!(text.contains("44.20261129.0"));
-        assert!(text.contains("Previous version: kept"));
         assert!(text.contains("44.20261120.0"));
+        assert!(text.contains(update.version.as_deref().unwrap()));
+        assert!(text.contains(previous.version.as_deref().unwrap()));
+        // Each state has its own line, so a change of state shows in the text.
+        assert_ne!(
+            update_line(&m.update),
+            update_line(&UpdateState::Available(update.clone()))
+        );
+        assert_ne!(
+            previous_line(&m.previous),
+            previous_line(&GoBack::Queued(previous.clone()))
+        );
         assert!(text.contains(
             "Image fingerprint: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         ));

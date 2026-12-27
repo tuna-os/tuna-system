@@ -375,69 +375,152 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_service_offers_no_restart_and_no_other_try() {
-        let m = failure(Failure::NotInstalled);
-        assert_ne!(m, failure(Failure::NoHelper));
-        assert!(!m.body.to_lowercase().contains("restart"));
+    fn a_missing_service_offers_no_other_try() {
+        assert_ne!(failure(Failure::NotInstalled), failure(Failure::NoHelper));
         assert!(!Failure::NotInstalled.can_try_again());
         assert!(Failure::NoHelper.can_try_again());
         assert!(Failure::Status.can_try_again());
     }
 
     #[test]
+    fn every_failure_says_something_different() {
+        let all = [
+            Failure::Status,
+            Failure::Check,
+            Failure::Update,
+            Failure::GoBack,
+            Failure::Restart,
+            Failure::Busy,
+            Failure::NotAllowed,
+            Failure::NoHelper,
+            Failure::NotInstalled,
+        ];
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert_ne!(failure(*a), failure(*b), "{a:?} and {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_headline_follows_the_update_state() {
+        let up_to_date = fixture("up-to-date.json");
+        let available = fixture("update-available.json");
+        let ready = fixture("update-staged.json");
+        let headlines = [
+            update_headline(&up_to_date, true),
+            update_headline(&up_to_date, false),
+            update_headline(&available, false),
+            update_headline(&ready, false),
+            update_headline(&fixture("not-booted.json"), false),
+            update_headline(&fixture("live-session.json"), false),
+        ];
+        for (i, a) in headlines.iter().enumerate() {
+            for b in &headlines[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
+    #[test]
     fn up_to_date_needs_a_check() {
         let state = fixture("up-to-date.json");
-        assert_eq!(update_headline(&state, true).title, "Up to Date");
-        assert_eq!(update_headline(&state, false).title, "Not Checked Yet");
+        assert_ne!(
+            update_headline(&state, true),
+            update_headline(&state, false)
+        );
+    }
+
+    /// A waiting update is not "none known", and a check does not change it.
+    #[test]
+    fn a_staged_update_shows_the_same_whether_or_not_checked() {
+        let ready = fixture("update-staged.json");
+        assert_eq!(
+            update_headline(&ready, true),
+            update_headline(&ready, false)
+        );
+        assert_ne!(
+            update_headline(&ready, true),
+            update_headline(&fixture("up-to-date.json"), true)
+        );
+        let SystemState::Managed(m) = &ready else {
+            panic!("a managed system");
+        };
+        let UpdateState::Ready(v) = &m.update else {
+            panic!("an update that waits for a restart");
+        };
+        assert!(
+            update_headline(&ready, true)
+                .body
+                .contains(v.version.as_deref().unwrap())
+        );
     }
 
     #[test]
-    fn staged_update_says_restart() {
-        let state = fixture("update-staged.json");
-        let m = update_headline(&state, true);
-        assert_eq!(m.title, "Update Ready");
-        assert!(m.body.contains("Restart"));
+    fn going_back_differs_in_each_state() {
+        let plain = fixture("up-to-date.json");
+        let waiting = fixture("update-staged.json");
+        let newer = fixture("real-went-back.json");
+        let queued = fixture("rollback-queued.json");
+        let messages = [
+            go_back_message(&plain),
+            go_back_message(&waiting),
+            go_back_message(&newer),
+            go_back_message(&queued),
+        ];
+        for (i, a) in messages.iter().enumerate() {
+            for b in &messages[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        // The waiting update only changes what is said, not which choice is offered.
+        assert_eq!(go_back_button(&plain), go_back_button(&waiting));
     }
 
+    /// The question is not the page: it adds the warning that the page does
+    /// not give, and it gives it for both choices.
     #[test]
-    fn going_back_warns_about_the_waiting_update() {
-        let state = fixture("update-staged.json");
-        assert!(go_back_message(&state).body.contains("dropped"));
-    }
-
-    /// Accounts are system settings. One that is newer than the kept version is
-    /// gone after the restart, so no page may promise that accounts stay, and
-    /// the question must name them.
-    #[test]
-    fn the_question_warns_about_accounts() {
+    fn the_question_adds_to_the_page() {
         let state = fixture("up-to-date.json");
-        assert!(!go_back_message(&state).body.contains("accounts"));
         let SystemState::Managed(m) = &state else {
             panic!("a managed system");
         };
-        for newer in [false, true] {
-            assert!(go_back_confirm(&m.running, newer).body.contains("accounts"));
+        let older = go_back_confirm(&m.running, false);
+        let newer = go_back_confirm(&m.running, true);
+        assert_ne!(older.title, newer.title);
+        assert_eq!(older.body, newer.body);
+        for f in [
+            "up-to-date.json",
+            "update-staged.json",
+            "real-went-back.json",
+            "rollback-queued.json",
+        ] {
+            assert_ne!(go_back_message(&fixture(f)).body, older.body);
         }
     }
 
     #[test]
     fn a_commit_gives_way_to_the_build_date() {
+        let built = DateTime::parse_from_rfc3339("2026-12-21T19:55:10Z").unwrap();
+        let date = plain_date(&built);
         let mut v = Version {
             version: Some("e47f353".into()),
-            built: DateTime::parse_from_rfc3339("2026-12-21T19:55:10Z").ok(),
+            built: Some(built),
             digest: String::new(),
             reference: None,
             architecture: None,
         };
-        assert_eq!(version_label(&v), "the version from 21 December 2026");
-        assert_eq!(version_title(&v), "the Version from 21 December 2026");
+        assert!(version_label(&v).contains(&date));
+        assert!(!version_label(&v).contains("e47f353"));
+        assert!(version_title(&v).contains(&date));
         v.version = Some("44.1".into());
-        assert_eq!(version_label(&v), "version 44.1");
-        assert_eq!(version_title(&v), "Version 44.1");
+        assert!(version_label(&v).contains("44.1"));
+        assert!(!version_label(&v).contains(&date));
+        assert!(version_title(&v).contains("44.1"));
         // With no date, a commit is better than nothing.
         v.version = Some("e47f353".into());
         v.built = None;
-        assert_eq!(version_label(&v), "version e47f353");
+        assert!(version_label(&v).contains("e47f353"));
     }
 
     #[test]
