@@ -4,7 +4,7 @@
 //! fixed arguments, check that the answer is a bootc status document.
 
 use std::sync::{
-    Mutex,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -90,8 +90,8 @@ const STATUS: &[&str] = &["status", "--format=json", "--format-version=1"];
 
 pub struct Engine {
     authority: Box<dyn Authority>,
-    bootc: Box<dyn Bootc>,
-    current: Mutex<Option<Operation>>,
+    bootc: Arc<dyn Bootc>,
+    current: Arc<Mutex<Option<Operation>>>,
     active_calls: AtomicUsize,
 }
 
@@ -99,8 +99,8 @@ impl Engine {
     pub fn new(authority: Box<dyn Authority>, bootc: Box<dyn Bootc>) -> Self {
         Engine {
             authority,
-            bootc,
-            current: Mutex::new(None),
+            bootc: Arc::from(bootc),
+            current: Arc::new(Mutex::new(None)),
             active_calls: AtomicUsize::new(0),
         }
     }
@@ -135,37 +135,47 @@ impl Engine {
             })?;
         let slot = WorkSlot::take(&self.current, op).ok_or(Error::Busy)?;
         notify.changed(Some(op)).await;
-        let result = self.work(op).await;
-        drop(slot);
+        // The work runs in its own task, which owns the slot. If the caller
+        // goes away halfway, bootc is not stopped (it may be writing to the
+        // system), so the slot stays taken until the work has ended.
+        let bootc = self.bootc.clone();
+        let task = tokio::spawn(async move {
+            let result = work(&*bootc, op).await;
+            drop(slot);
+            result
+        });
+        let result = task
+            .await
+            .unwrap_or_else(|e| Err(Error::Failed(format!("the work stopped early: {e}"))));
         notify.changed(None).await;
         result
     }
+}
 
-    async fn work(&self, op: Operation) -> Result<String, Error> {
-        if let Some(args) = op.work() {
-            let out = self.exec(args).await?;
-            if !out.success {
-                return Err(Error::Failed(tail(&out)));
-            }
-        }
-        let out = self.exec(STATUS).await?;
+async fn work(bootc: &dyn Bootc, op: Operation) -> Result<String, Error> {
+    if let Some(args) = op.work() {
+        let out = exec(bootc, args).await?;
         if !out.success {
             return Err(Error::Failed(tail(&out)));
         }
-        BootcHost::parse(&out.stdout)
-            .map_err(|e| Error::Failed(format!("unexpected answer from the system: {e}")))?;
-        Ok(out.stdout)
     }
+    let out = exec(bootc, STATUS).await?;
+    if !out.success {
+        return Err(Error::Failed(tail(&out)));
+    }
+    BootcHost::parse(&out.stdout)
+        .map_err(|e| Error::Failed(format!("unexpected answer from the system: {e}")))?;
+    Ok(out.stdout)
+}
 
-    async fn exec(&self, args: &[&str]) -> Result<Output, Error> {
-        self.bootc.run(args).await.map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                Error::NotImage
-            } else {
-                Error::Failed(e.to_string())
-            }
-        })
-    }
+async fn exec(bootc: &dyn Bootc, args: &[&str]) -> Result<Output, Error> {
+    bootc.run(args).await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            Error::NotImage
+        } else {
+            Error::Failed(e.to_string())
+        }
+    })
 }
 
 struct InFlight<'a>(&'a AtomicUsize);
@@ -183,23 +193,23 @@ impl Drop for InFlight<'_> {
     }
 }
 
-/// Holds the one work slot. Dropping it frees the slot, also when the call is
-/// dropped halfway or panics.
-struct WorkSlot<'a>(&'a Mutex<Option<Operation>>);
+/// Holds the one work slot. Dropping it frees the slot, also when the work
+/// panics.
+struct WorkSlot(Arc<Mutex<Option<Operation>>>);
 
-impl<'a> WorkSlot<'a> {
+impl WorkSlot {
     /// `None` when another operation holds the slot.
-    fn take(current: &'a Mutex<Option<Operation>>, op: Operation) -> Option<Self> {
+    fn take(current: &Arc<Mutex<Option<Operation>>>, op: Operation) -> Option<Self> {
         let mut slot = current.lock().unwrap();
         if slot.is_some() {
             return None;
         }
         *slot = Some(op);
-        Some(WorkSlot(current))
+        Some(WorkSlot(current.clone()))
     }
 }
 
-impl Drop for WorkSlot<'_> {
+impl Drop for WorkSlot {
     fn drop(&mut self) {
         *self.0.lock().unwrap() = None;
     }
@@ -502,8 +512,33 @@ mod tests {
         assert_eq!(e.current(), None);
     }
 
+    /// Never answers polkit, like a password dialog nobody closes.
+    struct Waiting;
+    #[async_trait]
+    impl Authority for Waiting {
+        async fn check(&self, _sender: &str, _action: &str) -> Result<(), Denied> {
+            std::future::pending().await
+        }
+    }
+
     #[tokio::test]
     async fn a_dropped_call_frees_the_slot() {
+        // Dropped while polkit is asked: nothing runs, no slot is held.
+        let (s, calls) = script();
+        let e = Engine::new(Box::new(Waiting), Box::new(s));
+        {
+            let mut call = std::pin::pin!(e.run(":1.5", Operation::Install, &()));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(call.as_mut().poll(&mut cx).is_pending());
+            assert!(e.has_active_calls());
+        }
+        assert_eq!(e.current(), None);
+        assert!(!e.has_active_calls());
+        assert!(args(&calls).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_dropped_call_keeps_the_slot_until_the_work_ends() {
         let (mut s, _) = script();
         let gate = Arc::new(tokio::sync::Notify::new());
         s.gate = Some(gate.clone());
@@ -514,9 +549,96 @@ mod tests {
             assert!(call.as_mut().poll(&mut cx).is_pending());
             assert_eq!(e.current(), Some(Operation::Install));
         }
-        assert_eq!(e.current(), None);
-        // A read makes one bootc call, so one permit lets it through.
+        assert_eq!(e.current(), Some(Operation::Install));
+        assert_eq!(
+            e.run(":1.6", Operation::GoBack, &()).await,
+            Err(Error::Busy)
+        );
+        // Two bootc calls wait on the gate (upgrade, then status).
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while e.current().is_some() {
+                gate.notify_waiters();
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the slot should be freed when the work ends");
         gate.notify_one();
+        e.run(":1.6", Operation::Read, &()).await.unwrap();
+    }
+
+    /// A directory for one test, removed at the end.
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("tuna-helper-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_call_is_busy_while_bootc_still_runs_after_a_dropped_call() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("dropped");
+        let log = dir.0.join("log");
+        let program = dir.0.join("bootc");
+        // `upgrade` and `rollback` run for a while. `status` answers at once.
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\necho \"$1 $$\" >> '{}'\nif [ \"$1\" = status ]; then cat '{}/../../tests/fixtures/bootc/up-to-date.json'; else sleep 2; fi\n",
+                log.display(),
+                env!("CARGO_MANIFEST_DIR"),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let e = Arc::new(Engine::new(
+            Box::new(Fixed(Ok(()))),
+            Box::new(crate::bootc::System { program }),
+        ));
+        let first = {
+            let e = e.clone();
+            tokio::spawn(async move { e.run(":1.5", Operation::Install, &()).await })
+        };
+        // Wait until the script runs, then drop the call.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !std::fs::read_to_string(&log).is_ok_and(|t| t.contains("upgrade")) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the script should start");
+        first.abort();
+        let _ = first.await;
+
+        assert_eq!(
+            e.run(":1.6", Operation::Install, &()).await,
+            Err(Error::Busy)
+        );
+        assert_eq!(
+            e.run(":1.6", Operation::GoBack, &()).await,
+            Err(Error::Busy)
+        );
+        let started = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(started.matches("upgrade").count(), 1, "{started}");
+
+        // When the script ends, the slot is free again.
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while e.current().is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the slot should be freed when the script ends");
         e.run(":1.6", Operation::Read, &()).await.unwrap();
     }
 
