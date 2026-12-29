@@ -78,6 +78,68 @@ struct Model {
     failure: Option<(Failure, String)>,
 }
 
+/// How a helper call in [`Controller::run`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunOutcome {
+    Skipped,
+    Finished,
+    Cancelled,
+}
+
+/// What [`Controller::install`] should do after `run` finishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HiddenInstallAction {
+    None,
+    NotifyEnded,
+    WithdrawAndClose,
+}
+
+fn hidden_install_action(
+    outcome: RunOutcome,
+    window_visible: bool,
+    busy: Option<Busy>,
+) -> HiddenInstallAction {
+    if window_visible {
+        return HiddenInstallAction::None;
+    }
+    match outcome {
+        RunOutcome::Skipped => HiddenInstallAction::None,
+        RunOutcome::Finished => HiddenInstallAction::NotifyEnded,
+        RunOutcome::Cancelled => {
+            if busy.is_none() {
+                HiddenInstallAction::WithdrawAndClose
+            } else {
+                HiddenInstallAction::None
+            }
+        }
+    }
+}
+
+impl Model {
+    fn finish_run(&mut self, call: Call, result: Result<BootcHost, CallError>) -> RunOutcome {
+        self.busy = None;
+        match result {
+            Ok(host) => {
+                self.state = Some(SystemState::from_host(&host));
+                if matches!(call, Call::CheckForUpdate | Call::InstallUpdate) {
+                    self.checked = true;
+                }
+                RunOutcome::Finished
+            }
+            // With no state yet there is nothing else to show than why.
+            Err(e) if e.cancelled && self.state.is_some() => RunOutcome::Cancelled,
+            Err(e) if e.not_image => {
+                self.state = Some(SystemState::NotImage);
+                RunOutcome::Finished
+            }
+            Err(e) => {
+                self.failure = Some((e.failure, e.detail));
+                RunOutcome::Finished
+            }
+        }
+    }
+}
+
 struct Facts {
     os: OsRelease,
     kernel: Option<String>,
@@ -609,9 +671,17 @@ impl Controller {
     fn install(self: &Rc<Self>) {
         let me = self.clone();
         glib::spawn_future_local(async move {
-            me.run(Busy::Installing, Call::InstallUpdate).await;
-            if !me.window.is_visible() {
-                me.notify_install_ended();
+            let outcome = me.run(Busy::Installing, Call::InstallUpdate).await;
+            let busy = me.model.borrow().busy;
+            match hidden_install_action(outcome, me.window.is_visible(), busy) {
+                HiddenInstallAction::None => {}
+                HiddenInstallAction::NotifyEnded => me.notify_install_ended(),
+                HiddenInstallAction::WithdrawAndClose => {
+                    if let Some(app) = me.window.application() {
+                        app.withdraw_notification(NOTICE_ID);
+                    }
+                    me.window.close();
+                }
             }
         });
     }
@@ -624,9 +694,9 @@ impl Controller {
     }
 
     /// Makes one helper call and shows the result. Used by every button.
-    async fn run(self: &Rc<Self>, busy: Busy, call: Call) {
+    async fn run(self: &Rc<Self>, busy: Busy, call: Call) -> RunOutcome {
         if self.model.borrow().busy.is_some() {
-            return;
+            return RunOutcome::Skipped;
         }
         {
             let mut m = self.model.borrow_mut();
@@ -642,23 +712,9 @@ impl Controller {
                 cancelled: false,
             })
         });
-        {
-            let mut m = self.model.borrow_mut();
-            m.busy = None;
-            match result {
-                Ok(host) => {
-                    m.state = Some(SystemState::from_host(&host));
-                    if matches!(call, Call::CheckForUpdate | Call::InstallUpdate) {
-                        m.checked = true;
-                    }
-                }
-                // With no state yet there is nothing else to show than why.
-                Err(e) if e.cancelled && m.state.is_some() => {}
-                Err(e) if e.not_image => m.state = Some(SystemState::NotImage),
-                Err(e) => m.failure = Some((e.failure, e.detail)),
-            }
-        }
+        let outcome = self.model.borrow_mut().finish_run(call, result);
         self.render();
+        outcome
     }
 
     fn on_update_primary(self: &Rc<Self>) {
@@ -1277,6 +1333,102 @@ mod tests {
 
     use super::*;
     use tuna_system_core::{Managed, Version};
+
+    fn available_host() -> BootcHost {
+        let path = format!(
+            "{}/../../tests/fixtures/bootc/update-available.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        BootcHost::parse(&text).unwrap()
+    }
+
+    #[test]
+    fn cancelled_install_reports_cancelled_without_recording_failure() {
+        let host = available_host();
+        let mut model = Model {
+            state: Some(SystemState::from_host(&host)),
+            checked: true,
+            busy: Some(Busy::Installing),
+            failure: None,
+        };
+        let err = CallError {
+            failure: Failure::NotAllowed,
+            detail: "cancelled".into(),
+            not_image: false,
+            cancelled: true,
+        };
+        let outcome = model.finish_run(Call::InstallUpdate, Err(err));
+        assert_eq!(outcome, RunOutcome::Cancelled);
+        assert!(model.busy.is_none());
+        assert!(model.failure.is_none());
+    }
+
+    #[test]
+    fn completed_and_failed_installs_report_finished() {
+        let host = available_host();
+        let mut ok_model = Model {
+            state: Some(SystemState::from_host(&host)),
+            checked: false,
+            busy: Some(Busy::Installing),
+            failure: None,
+        };
+        assert_eq!(
+            ok_model.finish_run(Call::InstallUpdate, Ok(host.clone())),
+            RunOutcome::Finished
+        );
+        assert!(ok_model.checked);
+        assert!(ok_model.failure.is_none());
+
+        let mut fail_model = Model {
+            state: Some(SystemState::from_host(&host)),
+            checked: true,
+            busy: Some(Busy::Installing),
+            failure: None,
+        };
+        let err = CallError {
+            failure: Failure::Update,
+            detail: "connection reset".into(),
+            not_image: false,
+            cancelled: false,
+        };
+        assert_eq!(
+            fail_model.finish_run(Call::InstallUpdate, Err(err)),
+            RunOutcome::Finished
+        );
+        assert_eq!(
+            fail_model.failure,
+            Some((Failure::Update, "connection reset".into()))
+        );
+    }
+
+    #[test]
+    fn hidden_install_decision_withdraws_and_closes_only_when_cancelled_and_idle() {
+        assert_eq!(
+            hidden_install_action(RunOutcome::Cancelled, false, None),
+            HiddenInstallAction::WithdrawAndClose
+        );
+        assert_eq!(
+            hidden_install_action(RunOutcome::Cancelled, false, Some(Busy::Checking)),
+            HiddenInstallAction::None
+        );
+        assert_eq!(
+            hidden_install_action(RunOutcome::Cancelled, true, None),
+            HiddenInstallAction::None
+        );
+        assert_eq!(
+            hidden_install_action(RunOutcome::Finished, false, None),
+            HiddenInstallAction::NotifyEnded
+        );
+        assert_eq!(
+            hidden_install_action(RunOutcome::Finished, true, None),
+            HiddenInstallAction::None
+        );
+        assert_eq!(
+            hidden_install_action(RunOutcome::Skipped, false, Some(Busy::Installing)),
+            HiddenInstallAction::None
+        );
+    }
 
     fn version(text: &str) -> Version {
         Version {

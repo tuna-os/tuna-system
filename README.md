@@ -26,7 +26,7 @@ Never post account credentials or API keys in issues or pull requests.
 
 When the app cannot read the system, each page says so and offers another try. When the computer has no TunaOS update service, each page says that instead, and offers no other try. When a check or an install fails, a banner says so. The CI `screenshots` job draws and checks all three.
 
-You can close the window during an install. The install continues, and a notification says so. When it ends, a notification says that the update is ready, with a **Restart** button, or that it failed. **Restart** opens the app, which asks before it restarts. If you open the app during the install, it shows the install. The CI `screenshots` job checks this against the scripted test helper. On a real desktop it is unproven.
+You can close the window during an install. The install continues, and a notification says so. When it ends, a notification says that the update is ready, with a **Restart** button, or that it failed. **Restart** opens the app, which asks before it restarts. If you open the app during the install, it shows the install. If you close the window and then dismiss the password prompt, the install never starts: the notification that says the install continues is removed, no completion notification is sent, and the app quits. The CI `screenshots` job checks completed and failed background installs against the scripted test helper; dismissing the password prompt after closing the window is unproven, and running on a real desktop is unproven.
 
 We designed the pages for disk protection (recovery key, TPM, Secure Boot). They are not built yet.
 Refer to [docs/SYSTEM-GUI.md in tunaOS](https://github.com/tuna-os/tunaOS/blob/main/docs/SYSTEM-GUI.md) for the design and the reasons.
