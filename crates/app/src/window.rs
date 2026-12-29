@@ -850,6 +850,7 @@ impl Controller {
             }
             _ => self.banner.set_revealed(false),
         }
+        sync_check_action(&self.window, &m);
         self.render_overview(&m);
         self.render_updates(&m);
         self.render_go_back(&m);
@@ -1088,6 +1089,23 @@ impl Controller {
 
 /// A page before the first answer: still looking, or the reason that there is
 /// no answer, with a button to try again when that can help.
+/// Ctrl+R, F5 and the menu entry run a check only where the Updates page offers
+/// one: on a managed image, with nothing else running, and no update waiting
+/// for the restart.
+fn sync_check_action(actions: &impl IsA<gio::ActionMap>, m: &Model) {
+    let enabled = m.busy.is_none()
+        && matches!(
+            &m.state,
+            Some(SystemState::Managed(mg)) if !matches!(mg.update, UpdateState::Ready(_))
+        );
+    if let Some(action) = actions
+        .lookup_action("check")
+        .and_downcast::<gio::SimpleAction>()
+    {
+        action.set_enabled(enabled);
+    }
+}
+
 fn draw_no_state(
     m: &Model,
     status: &adw::StatusPage,
@@ -1126,4 +1144,79 @@ fn gio_menu() -> gtk::gio::Menu {
     app.append(Some("_About TunaOS System"), Some("win.about"));
     menu.append_section(None, &app);
     menu
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tuna_system_core::{Managed, Version};
+
+    fn version() -> Version {
+        Version {
+            version: None,
+            built: None,
+            digest: "sha256:a".into(),
+            reference: None,
+            architecture: None,
+        }
+    }
+
+    fn managed(update: UpdateState) -> SystemState {
+        SystemState::Managed(Box::new(Managed {
+            running: version(),
+            update,
+            previous: GoBack::Unavailable,
+            has_local_changes: false,
+        }))
+    }
+
+    /// Whether `win.check` stays on for this model.
+    fn check_enabled(m: &Model) -> bool {
+        let group = gio::SimpleActionGroup::new();
+        group.add_action(&gio::SimpleAction::new("check", None));
+        sync_check_action(&group, m);
+        group.is_action_enabled("check")
+    }
+
+    fn model(state: Option<SystemState>) -> Model {
+        Model {
+            state,
+            ..Model::default()
+        }
+    }
+
+    #[test]
+    fn check_is_off_where_the_updates_page_offers_none() {
+        assert!(!check_enabled(&model(Some(SystemState::NotImage))));
+        assert!(!check_enabled(&model(Some(SystemState::LiveSession))));
+        assert!(!check_enabled(&model(None)));
+        let mut failed = model(None);
+        failed.failure = Some((Failure::NotInstalled, String::new()));
+        assert!(!check_enabled(&failed));
+        assert!(!check_enabled(&model(Some(managed(UpdateState::Ready(
+            version()
+        ))))));
+    }
+
+    #[test]
+    fn check_is_off_while_something_runs() {
+        for busy in [
+            Busy::Loading,
+            Busy::Checking,
+            Busy::Installing,
+            Busy::GoingBack,
+        ] {
+            let mut m = model(Some(managed(UpdateState::NoneKnown)));
+            m.busy = Some(busy);
+            assert!(!check_enabled(&m), "{busy:?}");
+        }
+    }
+
+    #[test]
+    fn check_is_on_for_a_managed_image_that_is_idle() {
+        assert!(check_enabled(&model(Some(managed(UpdateState::NoneKnown)))));
+        assert!(check_enabled(&model(Some(managed(
+            UpdateState::Available(version())
+        )))));
+    }
 }
