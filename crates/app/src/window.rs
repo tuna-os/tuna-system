@@ -156,14 +156,10 @@ fn action_row(title: &str) -> adw::ActionRow {
     row
 }
 
-/// The headline row reads its title and subtitle as Pango markup. The body
-/// carries the version text from the image, so a `&` or `<` in it must not
-/// reach the row as markup.
-fn headline_markup(title: &str, body: &str) -> (String, String) {
-    (
-        glib::markup_escape_text(title).to_string(),
-        glib::markup_escape_text(body).to_string(),
-    )
+/// Escapes text for widgets that read Pango markup (`AdwActionRow` title and
+/// subtitle, `AdwStatusPage` description).
+fn escape_markup(text: &str) -> glib::GString {
+    glib::markup_escape_text(text)
 }
 
 fn pill(label: &str, suggested: bool) -> gtk::Button {
@@ -866,203 +862,29 @@ impl Controller {
     }
 
     fn render_overview(&self, m: &Model) {
-        let p = &self.overview;
-        let os_name = self.facts.os.display_name().unwrap_or("This computer");
-        let going_back = matches!(
-            &m.state,
-            Some(SystemState::Managed(mg)) if matches!(mg.previous, GoBack::Queued(_))
-        );
-        p.headline.set_tooltip_text(Some(if going_back {
-            "Open Previous Version"
-        } else {
-            "Open Updates"
-        }));
-        let (icon, title, body) = match (&m.state, m.busy) {
-            (None, _) if let Some((failure, _)) = &m.failure => {
-                let msg = text::failure(*failure);
-                ("dialog-error-symbolic", msg.title, msg.body)
-            }
-            (None, _) => (
-                "content-loading-symbolic",
-                "Looking at your system…".to_string(),
-                String::new(),
-            ),
-            (Some(_), Some(Busy::Checking)) => (
-                "content-loading-symbolic",
-                "Checking for updates…".to_string(),
-                String::new(),
-            ),
-            (Some(_), Some(Busy::Installing)) => {
-                let msg = text::installing();
-                ("content-loading-symbolic", msg.title, msg.body)
-            }
-            // What the next restart does matters more than what a check found.
-            (Some(state), _) if going_back => {
-                let msg = text::go_back_message(state);
-                ("document-open-recent-symbolic", msg.title, msg.body)
-            }
-            (Some(state), _) => {
-                let msg = text::update_headline(state, m.checked);
-                let icon = match state {
-                    SystemState::Managed(mg) => match mg.update {
-                        UpdateState::Ready(_) => "software-update-urgent-symbolic",
-                        UpdateState::Available(_) => "software-update-available-symbolic",
-                        UpdateState::NoneKnown if m.checked => "object-select-symbolic",
-                        UpdateState::NoneKnown => "software-update-available-symbolic",
-                    },
-                    _ => "dialog-information-symbolic",
-                };
-                (icon, msg.title, msg.body)
-            }
-        };
-        p.headline_icon.set_icon_name(Some(icon));
-        let color = match icon {
-            "object-select-symbolic" => Some("success"),
-            "dialog-error-symbolic" => Some("error"),
-            "software-update-urgent-symbolic"
-            | "software-update-available-symbolic"
-            | "document-open-recent-symbolic" => Some("accent"),
-            _ => None,
-        };
-        for class in ["success", "error", "accent"] {
-            p.headline_icon.remove_css_class(class);
-        }
-        if let Some(class) = color {
-            p.headline_icon.add_css_class(class);
-        }
-        let (title, body) = headline_markup(&title, &body);
-        p.headline.set_title(&title);
-        p.headline.set_subtitle(&body);
-
-        p.name.set_subtitle(&glib::markup_escape_text(os_name));
-        let mut version = self.facts.os.display_version().map(str::to_owned);
-        let mut built = None;
-        let mut source = None;
-        let mut fingerprint = None;
-        if let Some(SystemState::Managed(mg)) = &m.state {
-            if let Some(v) = &mg.running.version {
-                version = Some(v.clone());
-            }
-            built = mg.running.built.as_ref().map(text::plain_date);
-            source = mg.running.reference.clone();
-            if !mg.running.digest.is_empty() {
-                fingerprint = Some(format!("sha256:{}…", mg.running.short_digest()));
-            }
-        }
-        let set = |row: &adw::ActionRow, value: Option<String>| {
-            row.set_visible(value.is_some());
-            if let Some(v) = value {
-                row.set_subtitle(&glib::markup_escape_text(&v));
-            }
-        };
-        set(&p.version, version);
-        set(&p.built, built);
-        set(&p.source, source);
-        set(&p.fingerprint, fingerprint);
-        p.copy_info
-            .set_sensitive(m.state.is_some() || m.failure.is_some());
+        render_overview_to(m, &self.facts.os, &self.overview);
     }
 
     fn render_updates(&self, m: &Model) {
-        let p = &self.updates;
-        let working = match m.busy {
-            Some(Busy::Checking) => Some(("Checking for updates…".to_string(), None)),
-            Some(Busy::Installing) => {
-                let msg = text::installing();
-                Some((msg.title, Some(msg.body)))
-            }
-            Some(Busy::GoingBack) => Some(("Getting ready to go back…".to_string(), None)),
-            _ => None,
-        };
-        if let Some((title, body)) = working {
-            show_spinner(&p.status);
-            p.status.set_title(&title);
-            p.status.set_description(body.as_deref());
-            p.primary.set_visible(false);
-            p.secondary.set_visible(false);
-            return;
-        }
-
-        p.primary.set_sensitive(true);
-        let Some(state) = &m.state else {
-            draw_no_state(m, &p.status, &p.primary, &p.secondary);
-            return;
-        };
-        let msg = text::update_headline(state, m.checked);
-        p.status.set_title(&msg.title);
-        p.status.set_description(Some(&msg.body));
-        p.secondary.set_visible(false);
-        p.primary.set_visible(true);
-        match state {
-            SystemState::Managed(mg) => match &mg.update {
-                UpdateState::Ready(_) => {
-                    show_icon(&p.status, "software-update-urgent-symbolic");
-                    p.primary.set_label("Restart Now…");
-                }
-                UpdateState::Available(_) => {
-                    show_icon(&p.status, "software-update-available-symbolic");
-                    p.primary.set_label("Download and Install");
-                    p.secondary.set_label("Check Again");
-                    p.secondary.set_visible(true);
-                }
-                UpdateState::NoneKnown => {
-                    show_icon(
-                        &p.status,
-                        if m.checked {
-                            "object-select-symbolic"
-                        } else {
-                            "software-update-available-symbolic"
-                        },
-                    );
-                    p.primary.set_label(if m.checked {
-                        "Check Again"
-                    } else {
-                        "Check for Updates"
-                    });
-                }
-            },
-            _ => {
-                show_icon(&p.status, "dialog-information-symbolic");
-                p.primary.set_visible(false);
-            }
-        }
+        render_updates_to(
+            m,
+            &(
+                &self.updates.status,
+                &self.updates.primary,
+                &self.updates.secondary,
+            ),
+        );
     }
 
     fn render_go_back(&self, m: &Model) {
-        let p = &self.go_back;
-        let Some(state) = &m.state else {
-            p.primary.set_sensitive(true);
-            p.secondary.set_sensitive(true);
-            draw_no_state(m, &p.status, &p.primary, &p.secondary);
-            return;
-        };
-        let msg = text::go_back_message(state);
-        p.status.set_title(&msg.title);
-        p.status.set_description(Some(&msg.body));
-        show_icon(&p.status, "document-open-recent-symbolic");
-        p.primary.set_visible(false);
-        p.secondary.set_visible(false);
-        if let SystemState::Managed(mg) = state {
-            match &mg.previous {
-                GoBack::Available(_) => {
-                    p.primary
-                        .set_label(&format!("{}…", text::go_back_button(state)));
-                    p.primary.remove_css_class("suggested-action");
-                    p.primary.set_visible(true);
-                }
-                GoBack::Queued(_) => {
-                    p.primary.set_label("Restart Now…");
-                    p.primary.add_css_class("suggested-action");
-                    p.primary.set_visible(true);
-                    p.secondary.set_label("Undo");
-                    p.secondary.set_visible(true);
-                }
-                GoBack::Unavailable => {}
-            }
-        }
-        let idle = m.busy.is_none();
-        p.primary.set_sensitive(idle);
-        p.secondary.set_sensitive(idle);
+        render_go_back_to(
+            m,
+            &(
+                &self.go_back.status,
+                &self.go_back.primary,
+                &self.go_back.secondary,
+            ),
+        );
     }
 
     // ---- support for screenshots and tests -----------------------------
@@ -1097,31 +919,323 @@ impl Controller {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum OverviewRow {
+    Name,
+    Version,
+    Built,
+    Source,
+    Fingerprint,
+}
+
+trait OverviewView {
+    fn set_headline_tooltip(&self, text: &str);
+    fn set_headline_icon(&self, icon: &str, color: Option<&str>);
+    fn set_headline_text(&self, title: &str, subtitle: &str);
+    fn set_row(&self, row: OverviewRow, value: Option<&str>);
+    fn set_copy_info_sensitive(&self, sensitive: bool);
+}
+
+impl OverviewView for OverviewPage {
+    fn set_headline_tooltip(&self, text: &str) {
+        self.headline.set_tooltip_text(Some(text));
+    }
+
+    fn set_headline_icon(&self, icon: &str, color: Option<&str>) {
+        self.headline_icon.set_icon_name(Some(icon));
+        for class in ["success", "error", "accent"] {
+            self.headline_icon.remove_css_class(class);
+        }
+        if let Some(class) = color {
+            self.headline_icon.add_css_class(class);
+        }
+    }
+
+    fn set_headline_text(&self, title: &str, subtitle: &str) {
+        self.headline.set_title(title);
+        self.headline.set_subtitle(subtitle);
+    }
+
+    fn set_row(&self, row: OverviewRow, value: Option<&str>) {
+        let target = match row {
+            OverviewRow::Name => &self.name,
+            OverviewRow::Version => &self.version,
+            OverviewRow::Built => &self.built,
+            OverviewRow::Source => &self.source,
+            OverviewRow::Fingerprint => &self.fingerprint,
+        };
+        target.set_visible(value.is_some());
+        if let Some(v) = value {
+            target.set_subtitle(v);
+        }
+    }
+
+    fn set_copy_info_sensitive(&self, sensitive: bool) {
+        self.copy_info.set_sensitive(sensitive);
+    }
+}
+
+trait StatusView {
+    fn show_spinner(&self);
+    fn show_icon(&self, name: &str);
+    fn set_title(&self, title: &str);
+    fn set_description(&self, description: Option<&str>);
+    fn set_primary(&self, visible: bool, label: Option<&str>, suggested: Option<bool>);
+    fn set_secondary(&self, visible: bool, label: Option<&str>);
+    fn set_sensitive(&self, primary: bool, secondary: Option<bool>);
+}
+
+impl StatusView for (&adw::StatusPage, &gtk::Button, &gtk::Button) {
+    fn show_spinner(&self) {
+        show_spinner(self.0);
+    }
+
+    fn show_icon(&self, name: &str) {
+        show_icon(self.0, name);
+    }
+
+    fn set_title(&self, title: &str) {
+        self.0.set_title(title);
+    }
+
+    fn set_description(&self, description: Option<&str>) {
+        self.0.set_description(description);
+    }
+
+    fn set_primary(&self, visible: bool, label: Option<&str>, suggested: Option<bool>) {
+        self.1.set_visible(visible);
+        if let Some(label) = label {
+            self.1.set_label(label);
+        }
+        match suggested {
+            Some(true) => self.1.add_css_class("suggested-action"),
+            Some(false) => self.1.remove_css_class("suggested-action"),
+            None => {}
+        }
+    }
+
+    fn set_secondary(&self, visible: bool, label: Option<&str>) {
+        self.2.set_visible(visible);
+        if let Some(label) = label {
+            self.2.set_label(label);
+        }
+    }
+
+    fn set_sensitive(&self, primary: bool, secondary: Option<bool>) {
+        self.1.set_sensitive(primary);
+        if let Some(s) = secondary {
+            self.2.set_sensitive(s);
+        }
+    }
+}
+
+fn set_overview_row(view: &impl OverviewView, row: OverviewRow, value: Option<&str>) {
+    let escaped = value.map(escape_markup);
+    view.set_row(row, escaped.as_deref());
+}
+
+fn set_status_description(view: &impl StatusView, text: Option<&str>) {
+    let escaped = text.map(escape_markup);
+    view.set_description(escaped.as_deref());
+}
+
+fn render_overview_to(m: &Model, os: &OsRelease, view: &impl OverviewView) {
+    let os_name = os.display_name().unwrap_or("This computer");
+    let going_back = matches!(
+        &m.state,
+        Some(SystemState::Managed(mg)) if matches!(mg.previous, GoBack::Queued(_))
+    );
+    view.set_headline_tooltip(if going_back {
+        "Open Previous Version"
+    } else {
+        "Open Updates"
+    });
+    let (icon, title, body) = match (&m.state, m.busy) {
+        (None, _) if let Some((failure, _)) = &m.failure => {
+            let msg = text::failure(*failure);
+            ("dialog-error-symbolic", msg.title, msg.body)
+        }
+        (None, _) => (
+            "content-loading-symbolic",
+            "Looking at your system…".to_string(),
+            String::new(),
+        ),
+        (Some(_), Some(Busy::Checking)) => (
+            "content-loading-symbolic",
+            "Checking for updates…".to_string(),
+            String::new(),
+        ),
+        (Some(_), Some(Busy::Installing)) => {
+            let msg = text::installing();
+            ("content-loading-symbolic", msg.title, msg.body)
+        }
+        // What the next restart does matters more than what a check found.
+        (Some(state), _) if going_back => {
+            let msg = text::go_back_message(state);
+            ("document-open-recent-symbolic", msg.title, msg.body)
+        }
+        (Some(state), _) => {
+            let msg = text::update_headline(state, m.checked);
+            let icon = match state {
+                SystemState::Managed(mg) => match mg.update {
+                    UpdateState::Ready(_) => "software-update-urgent-symbolic",
+                    UpdateState::Available(_) => "software-update-available-symbolic",
+                    UpdateState::NoneKnown if m.checked => "object-select-symbolic",
+                    UpdateState::NoneKnown => "software-update-available-symbolic",
+                },
+                _ => "dialog-information-symbolic",
+            };
+            (icon, msg.title, msg.body)
+        }
+    };
+    let color = match icon {
+        "object-select-symbolic" => Some("success"),
+        "dialog-error-symbolic" => Some("error"),
+        "software-update-urgent-symbolic"
+        | "software-update-available-symbolic"
+        | "document-open-recent-symbolic" => Some("accent"),
+        _ => None,
+    };
+    view.set_headline_icon(icon, color);
+    view.set_headline_text(&escape_markup(&title), &escape_markup(&body));
+
+    set_overview_row(view, OverviewRow::Name, Some(os_name));
+    let mut version = os.display_version().map(str::to_owned);
+    let mut built = None;
+    let mut source = None;
+    let mut fingerprint = None;
+    if let Some(SystemState::Managed(mg)) = &m.state {
+        if let Some(v) = &mg.running.version {
+            version = Some(v.clone());
+        }
+        built = mg.running.built.as_ref().map(text::plain_date);
+        source = mg.running.reference.clone();
+        if !mg.running.digest.is_empty() {
+            fingerprint = Some(format!("sha256:{}…", mg.running.short_digest()));
+        }
+    }
+    set_overview_row(view, OverviewRow::Version, version.as_deref());
+    set_overview_row(view, OverviewRow::Built, built.as_deref());
+    set_overview_row(view, OverviewRow::Source, source.as_deref());
+    set_overview_row(view, OverviewRow::Fingerprint, fingerprint.as_deref());
+    view.set_copy_info_sensitive(m.state.is_some() || m.failure.is_some());
+}
+
+fn render_updates_to(m: &Model, view: &impl StatusView) {
+    let working = match m.busy {
+        Some(Busy::Checking) => Some(("Checking for updates…".to_string(), None)),
+        Some(Busy::Installing) => {
+            let msg = text::installing();
+            Some((msg.title, Some(msg.body)))
+        }
+        Some(Busy::GoingBack) => Some(("Getting ready to go back…".to_string(), None)),
+        _ => None,
+    };
+    if let Some((title, body)) = working {
+        view.show_spinner();
+        view.set_title(&title);
+        set_status_description(view, body.as_deref());
+        view.set_primary(false, None, None);
+        view.set_secondary(false, None);
+        return;
+    }
+
+    view.set_sensitive(true, None);
+    let Some(state) = &m.state else {
+        draw_no_state_to(m, view);
+        return;
+    };
+    let msg = text::update_headline(state, m.checked);
+    view.set_title(&msg.title);
+    set_status_description(view, Some(&msg.body));
+    view.set_secondary(false, None);
+    match state {
+        SystemState::Managed(mg) => match &mg.update {
+            UpdateState::Ready(_) => {
+                view.show_icon("software-update-urgent-symbolic");
+                view.set_primary(true, Some("Restart Now…"), None);
+            }
+            UpdateState::Available(_) => {
+                view.show_icon("software-update-available-symbolic");
+                view.set_primary(true, Some("Download and Install"), None);
+                view.set_secondary(true, Some("Check Again"));
+            }
+            UpdateState::NoneKnown => {
+                view.show_icon(if m.checked {
+                    "object-select-symbolic"
+                } else {
+                    "software-update-available-symbolic"
+                });
+                view.set_primary(
+                    true,
+                    Some(if m.checked {
+                        "Check Again"
+                    } else {
+                        "Check for Updates"
+                    }),
+                    None,
+                );
+            }
+        },
+        _ => {
+            view.show_icon("dialog-information-symbolic");
+            view.set_primary(false, None, None);
+        }
+    }
+}
+
+fn render_go_back_to(m: &Model, view: &impl StatusView) {
+    let Some(state) = &m.state else {
+        view.set_sensitive(true, Some(true));
+        draw_no_state_to(m, view);
+        return;
+    };
+    let msg = text::go_back_message(state);
+    view.set_title(&msg.title);
+    set_status_description(view, Some(&msg.body));
+    view.show_icon("document-open-recent-symbolic");
+    view.set_primary(false, None, None);
+    view.set_secondary(false, None);
+    if let SystemState::Managed(mg) = state {
+        match &mg.previous {
+            GoBack::Available(_) => {
+                let label = format!("{}…", text::go_back_button(state));
+                view.set_primary(true, Some(&label), Some(false));
+            }
+            GoBack::Queued(_) => {
+                view.set_primary(true, Some("Restart Now…"), Some(true));
+                view.set_secondary(true, Some("Undo"));
+            }
+            GoBack::Unavailable => {}
+        }
+    }
+    let idle = m.busy.is_none();
+    view.set_sensitive(idle, Some(idle));
+}
+
 /// A page before the first answer: still looking, or the reason that there is
 /// no answer, with a button to try again when that can help.
-fn draw_no_state(
-    m: &Model,
-    status: &adw::StatusPage,
-    primary: &gtk::Button,
-    secondary: &gtk::Button,
-) {
+fn draw_no_state_to(m: &Model, view: &impl StatusView) {
     let failed = m.failure.as_ref().filter(|_| m.busy.is_none());
-    primary.set_visible(failed.is_some_and(|(failure, _)| failure.can_try_again()));
-    secondary.set_visible(failed.is_some());
+    view.set_primary(
+        failed.is_some_and(|(failure, _)| failure.can_try_again()),
+        None,
+        None,
+    );
+    view.set_secondary(failed.is_some(), None);
     match failed {
         Some((failure, _)) => {
             let msg = text::failure(*failure);
-            show_icon(status, "dialog-error-symbolic");
-            status.set_title(&msg.title);
-            status.set_description(Some(&msg.body));
-            primary.set_label("Try Again");
-            primary.add_css_class("suggested-action");
-            secondary.set_label("Details");
+            view.show_icon("dialog-error-symbolic");
+            view.set_title(&msg.title);
+            set_status_description(view, Some(&msg.body));
+            view.set_primary(failure.can_try_again(), Some("Try Again"), Some(true));
+            view.set_secondary(true, Some("Details"));
         }
         None => {
-            show_spinner(status);
-            status.set_title("Looking at your system…");
-            status.set_description(None);
+            view.show_spinner();
+            view.set_title("Looking at your system…");
+            set_status_description(view, None);
         }
     }
 }
@@ -1141,6 +1255,8 @@ fn gio_menu() -> gtk::gio::Menu {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use tuna_system_core::{Managed, Version};
 
@@ -1154,39 +1270,313 @@ mod tests {
         }
     }
 
-    fn managed(update: UpdateState, previous: GoBack) -> SystemState {
+    fn managed_with_running(
+        running: Version,
+        update: UpdateState,
+        previous: GoBack,
+    ) -> SystemState {
         SystemState::Managed(Box::new(Managed {
-            running: version("44.1"),
+            running,
             update,
             previous,
             has_local_changes: false,
         }))
     }
 
-    #[test]
-    fn headline_with_markup_characters_in_a_version_parses() {
-        let odd = version("44.1 & <b>new");
-        let states = [
-            managed(UpdateState::Available(odd.clone()), GoBack::Unavailable),
-            managed(UpdateState::Ready(odd.clone()), GoBack::Unavailable),
-            managed(UpdateState::NoneKnown, GoBack::Available(odd)),
-        ];
-        for state in &states {
-            for msg in [
-                text::update_headline(state, true),
-                text::go_back_message(state),
-            ] {
-                let (title, body) = headline_markup(&msg.title, &msg.body);
-                for part in [&title, &body] {
-                    assert!(
-                        gtk::pango::parse_markup(part, '\0').is_ok(),
-                        "not valid markup: {part}"
-                    );
-                }
-                // The text shown is the text given.
-                let (_, shown, _) = gtk::pango::parse_markup(&body, '\0').unwrap();
-                assert_eq!(shown, msg.body);
-            }
+    fn assert_markup_unescapes_to(markup: &str, expected_text: &str, context: &str) {
+        let (_, shown, _) = gtk::pango::parse_markup(markup, '\0')
+            .unwrap_or_else(|e| panic!("{context}: invalid Pango markup {markup:?}: {e}"));
+        assert_eq!(shown, expected_text, "{context}");
+    }
+
+    #[derive(Default)]
+    struct RecordingOverview {
+        headline_title: RefCell<String>,
+        headline_subtitle: RefCell<String>,
+        rows: RefCell<HashMap<OverviewRow, Option<String>>>,
+    }
+
+    impl OverviewView for RecordingOverview {
+        fn set_headline_tooltip(&self, _text: &str) {}
+        fn set_headline_icon(&self, _icon: &str, _color: Option<&str>) {}
+        fn set_headline_text(&self, title: &str, subtitle: &str) {
+            *self.headline_title.borrow_mut() = title.to_string();
+            *self.headline_subtitle.borrow_mut() = subtitle.to_string();
         }
+        fn set_row(&self, row: OverviewRow, value: Option<&str>) {
+            self.rows
+                .borrow_mut()
+                .insert(row, value.map(str::to_string));
+        }
+        fn set_copy_info_sensitive(&self, _sensitive: bool) {}
+    }
+
+    #[derive(Default)]
+    struct RecordingStatus {
+        title: RefCell<String>,
+        description: RefCell<Option<String>>,
+    }
+
+    impl StatusView for RecordingStatus {
+        fn show_spinner(&self) {}
+        fn show_icon(&self, _name: &str) {}
+        fn set_title(&self, title: &str) {
+            *self.title.borrow_mut() = title.to_string();
+        }
+        fn set_description(&self, description: Option<&str>) {
+            *self.description.borrow_mut() = description.map(str::to_string);
+        }
+        fn set_primary(&self, _visible: bool, _label: Option<&str>, _suggested: Option<bool>) {}
+        fn set_secondary(&self, _visible: bool, _label: Option<&str>) {}
+        fn set_sensitive(&self, _primary: bool, _secondary: Option<bool>) {}
+    }
+
+    fn collect_labels(widget: &gtk::Widget, out: &mut Vec<String>) {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+            out.push(label.text().to_string());
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            collect_labels(&current, out);
+            child = current.next_sibling();
+        }
+    }
+
+    #[test]
+    fn render_escapes_markup_across_overview_updates_and_go_back() {
+        let odd_text = "44.1 & <b>new";
+        let odd = version(odd_text);
+        let mut running = odd.clone();
+        running.reference = Some("ghcr.io/tuna/os&1<2>".to_string());
+        let os = OsRelease::parse("PRETTY_NAME=\"Tuna & <b>OS\"\nVERSION=\"44.1 & <b>host\"\n");
+
+        let cases = [
+            managed_with_running(
+                running.clone(),
+                UpdateState::Available(odd.clone()),
+                GoBack::Available(odd.clone()),
+            ),
+            managed_with_running(
+                running.clone(),
+                UpdateState::Ready(odd.clone()),
+                GoBack::Unavailable,
+            ),
+            managed_with_running(running, UpdateState::NoneKnown, GoBack::Queued(odd)),
+        ];
+
+        for state in cases {
+            let model = Model {
+                state: Some(state.clone()),
+                checked: true,
+                busy: None,
+                failure: None,
+            };
+
+            let overview = RecordingOverview::default();
+            render_overview_to(&model, &os, &overview);
+            let going_back = matches!(
+                &state,
+                SystemState::Managed(mg) if matches!(mg.previous, GoBack::Queued(_))
+            );
+            let expected_headline = if going_back {
+                text::go_back_message(&state)
+            } else {
+                text::update_headline(&state, true)
+            };
+            assert_markup_unescapes_to(
+                &overview.headline_title.borrow(),
+                &expected_headline.title,
+                "overview headline title",
+            );
+            assert_markup_unescapes_to(
+                &overview.headline_subtitle.borrow(),
+                &expected_headline.body,
+                "overview headline subtitle",
+            );
+            assert_markup_unescapes_to(
+                overview.rows.borrow()[&OverviewRow::Name]
+                    .as_deref()
+                    .unwrap(),
+                "Tuna & <b>OS",
+                "overview os name",
+            );
+            assert_markup_unescapes_to(
+                overview.rows.borrow()[&OverviewRow::Version]
+                    .as_deref()
+                    .unwrap(),
+                odd_text,
+                "overview version",
+            );
+            assert_markup_unescapes_to(
+                overview.rows.borrow()[&OverviewRow::Source]
+                    .as_deref()
+                    .unwrap(),
+                "ghcr.io/tuna/os&1<2>",
+                "overview source",
+            );
+
+            let updates = RecordingStatus::default();
+            render_updates_to(&model, &updates);
+            let expected_updates = text::update_headline(&state, true);
+            assert_eq!(*updates.title.borrow(), expected_updates.title);
+            assert_markup_unescapes_to(
+                updates.description.borrow().as_deref().unwrap(),
+                &expected_updates.body,
+                "updates status description",
+            );
+
+            let go_back = RecordingStatus::default();
+            render_go_back_to(&model, &go_back);
+            let expected_go_back = text::go_back_message(&state);
+            assert_eq!(*go_back.title.borrow(), expected_go_back.title);
+            assert_markup_unescapes_to(
+                go_back.description.borrow().as_deref().unwrap(),
+                &expected_go_back.body,
+                "go_back status description",
+            );
+        }
+
+        // Installing and failure states also route StatusPage descriptions through escaping.
+        let installing_model = Model {
+            state: Some(SystemState::NotImage),
+            checked: false,
+            busy: Some(Busy::Installing),
+            failure: None,
+        };
+        let updates_installing = RecordingStatus::default();
+        render_updates_to(&installing_model, &updates_installing);
+        let expected_installing = text::installing();
+        assert_eq!(
+            *updates_installing.title.borrow(),
+            expected_installing.title
+        );
+        assert_markup_unescapes_to(
+            updates_installing.description.borrow().as_deref().unwrap(),
+            &expected_installing.body,
+            "updates installing description",
+        );
+
+        let failed_model = Model {
+            state: None,
+            checked: false,
+            busy: None,
+            failure: Some((Failure::Status, "detail".into())),
+        };
+        let failed_status = RecordingStatus::default();
+        render_updates_to(&failed_model, &failed_status);
+        let expected_failure = text::failure(Failure::Status);
+        assert_eq!(*failed_status.title.borrow(), expected_failure.title);
+        assert_markup_unescapes_to(
+            failed_status.description.borrow().as_deref().unwrap(),
+            &expected_failure.body,
+            "failure status description",
+        );
+    }
+
+    #[test]
+    fn rendered_widgets_show_unescaped_text_for_markup_versions() {
+        if adw::init().is_err() {
+            return;
+        }
+        let odd_text = "44.1 & <b>new";
+        let odd = version(odd_text);
+        let os = OsRelease::parse("PRETTY_NAME=\"Tuna & <b>OS\"\n");
+        let overview = OverviewPage::new();
+        let updates = UpdatesPage::new();
+        let go_back = GoBackPage::new();
+
+        for state in [
+            managed_with_running(
+                odd.clone(),
+                UpdateState::Available(odd.clone()),
+                GoBack::Available(odd.clone()),
+            ),
+            managed_with_running(
+                odd.clone(),
+                UpdateState::Ready(odd.clone()),
+                GoBack::Queued(odd),
+            ),
+        ] {
+            let model = Model {
+                state: Some(state.clone()),
+                checked: true,
+                busy: None,
+                failure: None,
+            };
+
+            render_overview_to(&model, &os, &overview);
+            let mut headline_labels = Vec::new();
+            collect_labels(overview.headline.upcast_ref(), &mut headline_labels);
+            let expected_headline = if matches!(
+                &state,
+                SystemState::Managed(mg) if matches!(mg.previous, GoBack::Queued(_))
+            ) {
+                text::go_back_message(&state)
+            } else {
+                text::update_headline(&state, true)
+            };
+            assert!(
+                headline_labels.contains(&expected_headline.title),
+                "headline title missing in {headline_labels:?}"
+            );
+            assert!(
+                headline_labels.contains(&expected_headline.body),
+                "headline body missing in {headline_labels:?}"
+            );
+
+            let mut version_labels = Vec::new();
+            collect_labels(overview.version.upcast_ref(), &mut version_labels);
+            assert!(
+                version_labels.iter().any(|l| l == odd_text),
+                "overview version missing in {version_labels:?}"
+            );
+
+            render_updates_to(
+                &model,
+                &(&updates.status, &updates.primary, &updates.secondary),
+            );
+            let mut updates_labels = Vec::new();
+            collect_labels(updates.status.upcast_ref(), &mut updates_labels);
+            let expected_updates = text::update_headline(&state, true);
+            assert!(
+                updates_labels.contains(&expected_updates.title),
+                "updates title missing in {updates_labels:?}"
+            );
+            assert!(
+                updates_labels.contains(&expected_updates.body),
+                "updates description missing in {updates_labels:?}"
+            );
+
+            render_go_back_to(
+                &model,
+                &(&go_back.status, &go_back.primary, &go_back.secondary),
+            );
+            let mut go_back_labels = Vec::new();
+            collect_labels(go_back.status.upcast_ref(), &mut go_back_labels);
+            let expected_go_back = text::go_back_message(&state);
+            assert!(
+                go_back_labels.contains(&expected_go_back.title),
+                "go_back title missing in {go_back_labels:?}"
+            );
+            assert!(
+                go_back_labels.contains(&expected_go_back.body),
+                "go_back description missing in {go_back_labels:?}"
+            );
+        }
+
+        // Verify StatusPage::set_title does not parse markup (so escaping it would show &amp;).
+        let status_view = (&updates.status, &updates.primary, &updates.secondary);
+        status_view.set_title("Title & <b>plain");
+        set_status_description(&status_view, Some("Desc & <b>plain"));
+        let mut labels = Vec::new();
+        collect_labels(updates.status.upcast_ref(), &mut labels);
+        assert!(
+            labels.contains(&"Title & <b>plain".to_string()),
+            "{labels:?}"
+        );
+        assert!(
+            labels.contains(&"Desc & <b>plain".to_string()),
+            "{labels:?}"
+        );
     }
 }
