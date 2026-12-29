@@ -156,6 +156,16 @@ fn action_row(title: &str) -> adw::ActionRow {
     row
 }
 
+/// The headline row reads its title and subtitle as Pango markup. The body
+/// carries the version text from the image, so a `&` or `<` in it must not
+/// reach the row as markup.
+fn headline_markup(title: &str, body: &str) -> (String, String) {
+    (
+        glib::markup_escape_text(title).to_string(),
+        glib::markup_escape_text(body).to_string(),
+    )
+}
+
 fn pill(label: &str, suggested: bool) -> gtk::Button {
     let b = gtk::Button::builder()
         .label(label)
@@ -920,6 +930,7 @@ impl Controller {
         if let Some(class) = color {
             p.headline_icon.add_css_class(class);
         }
+        let (title, body) = headline_markup(&title, &body);
         p.headline.set_title(&title);
         p.headline.set_subtitle(&body);
 
@@ -1126,4 +1137,56 @@ fn gio_menu() -> gtk::gio::Menu {
     app.append(Some("_About TunaOS System"), Some("win.about"));
     menu.append_section(None, &app);
     menu
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tuna_system_core::{Managed, Version};
+
+    fn version(text: &str) -> Version {
+        Version {
+            version: Some(text.to_string()),
+            built: None,
+            digest: String::new(),
+            reference: None,
+            architecture: None,
+        }
+    }
+
+    fn managed(update: UpdateState, previous: GoBack) -> SystemState {
+        SystemState::Managed(Box::new(Managed {
+            running: version("44.1"),
+            update,
+            previous,
+            has_local_changes: false,
+        }))
+    }
+
+    #[test]
+    fn headline_with_markup_characters_in_a_version_parses() {
+        let odd = version("44.1 & <b>new");
+        let states = [
+            managed(UpdateState::Available(odd.clone()), GoBack::Unavailable),
+            managed(UpdateState::Ready(odd.clone()), GoBack::Unavailable),
+            managed(UpdateState::NoneKnown, GoBack::Available(odd)),
+        ];
+        for state in &states {
+            for msg in [
+                text::update_headline(state, true),
+                text::go_back_message(state),
+            ] {
+                let (title, body) = headline_markup(&msg.title, &msg.body);
+                for part in [&title, &body] {
+                    assert!(
+                        gtk::pango::parse_markup(part, '\0').is_ok(),
+                        "not valid markup: {part}"
+                    );
+                }
+                // The text shown is the text given.
+                let (_, shown, _) = gtk::pango::parse_markup(&body, '\0').unwrap();
+                assert_eq!(shown, msg.body);
+            }
+        }
+    }
 }
