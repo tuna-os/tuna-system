@@ -1087,8 +1087,6 @@ impl Controller {
     }
 }
 
-/// A page before the first answer: still looking, or the reason that there is
-/// no answer, with a button to try again when that can help.
 /// Ctrl+R, F5 and the menu entry run a check only where the Updates page offers
 /// one: on a managed image, with nothing else running, and no update waiting
 /// for the restart.
@@ -1106,6 +1104,8 @@ fn sync_check_action(actions: &impl IsA<gio::ActionMap>, m: &Model) {
     }
 }
 
+/// A page before the first answer: still looking, or the reason that there is
+/// no answer, with a button to try again when that can help.
 fn draw_no_state(
     m: &Model,
     status: &adw::StatusPage,
