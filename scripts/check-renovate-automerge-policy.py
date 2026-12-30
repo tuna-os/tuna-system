@@ -36,79 +36,91 @@ import sys
 
 RISKY_TYPES = {"major"}
 
-# Renovate matcher keys that narrow a packageRule to a subset of packages,
-# beyond matchUpdateTypes. A rule that uses any of these can only ever
-# clear a violation *for the packages it matches* -- not universally -- so
-# it must never be allowed to cancel a broader violation an earlier rule
-# introduced. (Found by testing this script against protota's real,
-# pre-fix renovate.json: a narrow fedora-image-only rule that set
-# automerge: false for "major" was wrongly letting an earlier, unscoped
-# "automerge everything" rule's major-update violation disappear. A
-# narrow override is not evidence the broad bypass stopped applying to
-# every other package.)
-SCOPING_KEYS = {
-    "matchPackageNames",
-    "matchPackagePatterns",
-    "matchPackagePrefixes",
-    "matchDepNames",
-    "matchDepPatterns",
-    "matchDepTypes",
-    "matchDatasources",
-    "matchManagers",
-    "matchFileNames",
-    "matchSourceUrls",
-    "matchCurrentVersion",
-    "matchCurrentValue",
-    "matchBaseBranches",
-    "matchLanguages",
-    "matchCategories",
+# Old matcher names that Renovate still migrates to match* keys.
+LEGACY_MATCHERS = {
+    "baseBranchList",
+    "datasources",
+    "depTypeList",
+    "languages",
+    "managers",
+    "packageName",
+    "packageNames",
+    "packagePattern",
+    "packagePatterns",
+    "paths",
+    "sourceUrlPrefixes",
+    "updateTypes",
 }
+
+
+def is_scoped(rule: dict) -> bool:
+    """Whether a packageRule is narrowed by more than matchUpdateTypes.
+
+    Such a rule can only clear a violation *for what it matches*, so it must
+    never cancel a broader violation an earlier rule introduced. (Seen on
+    protota's pre-fix renovate.json: a narrow fedora-image-only rule with
+    automerge: false for "major" hid an earlier "automerge everything" rule.)
+    Any match*/exclude* key counts, so an unknown matcher errs towards flagging.
+    So do the legacy names, updateTypes included.
+    """
+    return any(
+        key in LEGACY_MATCHERS
+        or (key.startswith(("match", "exclude")) and key != "matchUpdateTypes")
+        for key in rule
+    )
 
 
 def check(config: dict) -> list[str]:
     """Return a list of human-readable violation descriptions, empty if none."""
     violations = {}  # risky type -> description of the rule that caused it
 
-    # Track the running automerge state for each risky type as if a real
-    # update of that type were being resolved: start from the top-level
-    # default, then apply each *unscoped* packageRule in order (later rules
-    # win), exactly like Renovate itself layers config. Scoped rules are
-    # judged independently instead of participating in this chain -- see
-    # SCOPING_KEYS above for why.
-    unscoped_state = {t: bool(config.get("automerge", False)) for t in RISKY_TYPES}
-    unscoped_source = {t: "top-level automerge" for t in RISKY_TYPES}
+    # Renovate applies packageRules, merges the update type's object
+    # ("major": {...}) over the result, then applies packageRules again. So:
+    #   1. a flat "automerge" from any rule beats every nested one;
+    #   2. a nested one beats only the top-level flat "automerge".
+    # Only *unscoped* settings take part in this chain; scoped rules are
+    # judged on their own -- see is_scoped above for why. A nested "true" is
+    # reported at once and nothing clears it, which errs towards flagging.
+    top_state = {t: bool(config.get("automerge", False)) for t in RISKY_TYPES}
+    rule_state = {}  # risky type -> (flat value, label) of the last rule
+
+    for t in RISKY_TYPES:
+        nested = config.get(t, {}).get("automerge")
+        if nested:
+            violations[frozenset([t])] = f"top-level {t}.automerge"
+        elif nested is not None:
+            top_state[t] = False
 
     for i, rule in enumerate(config.get("packageRules", [])):
-        if "automerge" not in rule:
-            continue
         match_types = rule.get("matchUpdateTypes")
         # No matchUpdateTypes at all means the rule applies to every update
         # type, major included.
         applies_to = RISKY_TYPES if match_types is None else RISKY_TYPES & set(match_types)
-        if not applies_to:
-            continue
-
-        is_scoped = bool(SCOPING_KEYS & rule.keys())
         label = f"packageRules[{i}]" + (
             f" ({rule['description']!r})" if rule.get("description") else ""
         )
-
-        if is_scoped:
-            # Only ever adds a (narrower) violation of its own; never
-            # clears a broader one already recorded from the unscoped chain.
-            if rule["automerge"]:
-                violations.setdefault(
-                    frozenset(applies_to), f"{label} (package-scoped)"
-                )
-            continue
+        scoped = is_scoped(rule)
+        if scoped:
+            label += " (package-scoped)"
 
         for t in applies_to:
-            unscoped_state[t] = bool(rule["automerge"])
-            unscoped_source[t] = label
+            flat = rule.get("automerge")
+            nested = rule.get(t, {}).get("automerge")
+            # A scoped rule only ever adds a violation of its own; it never
+            # clears a broader one.
+            if nested or (scoped and flat):
+                violations.setdefault(frozenset([t]), label)
+            if scoped:
+                continue
+            if flat is not None:
+                rule_state[t] = (bool(flat), label)
+            if nested is not None and not nested:
+                top_state[t] = False
 
     for t in sorted(RISKY_TYPES):
-        if unscoped_state[t]:
-            violations[frozenset([t])] = unscoped_source[t]
+        automerge, source = rule_state.get(t, (top_state[t], "top-level automerge"))
+        if automerge:
+            violations[frozenset([t])] = source
 
     out = []
     for types, source in violations.items():
