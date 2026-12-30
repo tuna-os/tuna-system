@@ -12,13 +12,16 @@ out="$(realpath -m "${1:?usage: package-helper.sh OUTDIR [VERSION]}")"
 version="${2:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)}"
 arch="$(uname -m)"
 target="${arch}-unknown-linux-musl"
+# One directory for the build and the install, so an old helper is never packed.
+# The flag also wins over a target directory from cargo configuration.
+target_dir="$(realpath -m "${CARGO_TARGET_DIR:-$root/target}")"
 
 cargo build --release --locked --manifest-path "$root/Cargo.toml" \
-	--target "$target" -p tuna-system-helper
+	--target-dir "$target_dir" --target "$target" -p tuna-system-helper
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-install -Dm755 "$root/target/$target/release/tuna-system-helper" "$stage/usr/libexec/tuna-system-helper"
+install -Dm755 "$target_dir/$target/release/tuna-system-helper" "$stage/usr/libexec/tuna-system-helper"
 install -Dm644 "$root/data/org.tunaos.System1.service" "$stage/usr/share/dbus-1/system-services/org.tunaos.System1.service"
 install -Dm644 "$root/data/org.tunaos.System1.conf" "$stage/usr/share/dbus-1/system.d/org.tunaos.System1.conf"
 install -Dm644 "$root/data/org.tunaos.System1.policy" "$stage/usr/share/polkit-1/actions/org.tunaos.System1.policy"
