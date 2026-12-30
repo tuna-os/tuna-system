@@ -1,6 +1,7 @@
 //! A scripted system, for the app's tests and screenshots.
 //!
-//! It runs on the session bus, says yes to every polkit question and plays one
+//! It runs on the session bus, says yes to every polkit question (unless a
+//! test asks for a dismissed install) and plays one
 //! story: the system is up to date; a check finds an update; installing it
 //! stages it; going back queues the previous version. Nothing here touches
 //! the machine. Build it with `--features mock`.
@@ -14,6 +15,8 @@ use async_trait::async_trait;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::OwnedValue;
 
+use tuna_system_core::dbus::action::UPDATE;
+
 use crate::authority::{Authority, Denied};
 use crate::bootc::{Bootc, Output};
 
@@ -23,6 +26,21 @@ pub struct Yes;
 impl Authority for Yes {
     async fn check(&self, _sender: &str, _action: &str) -> Result<(), Denied> {
         Ok(())
+    }
+}
+
+/// Like [`Yes`], but the person closes the password dialog for an install,
+/// after a moment: time to close the window first.
+pub struct DismissInstall;
+
+#[async_trait]
+impl Authority for DismissInstall {
+    async fn check(&self, _sender: &str, action: &str) -> Result<(), Denied> {
+        if action != UPDATE {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        Err(Denied::Dismissed)
     }
 }
 
@@ -253,6 +271,7 @@ impl Notifications {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tuna_system_core::dbus::action;
     use tuna_system_core::{GoBack, SystemState, UpdateState};
 
     async fn state(s: &Story) -> tuna_system_core::Managed {
@@ -286,6 +305,18 @@ mod tests {
         s.run(&["upgrade", "--check"]).await.unwrap();
         assert!(!s.run(&["upgrade", "--quiet"]).await.unwrap().success);
         assert!(matches!(state(&s).await.update, UpdateState::Available(_)));
+    }
+
+    #[tokio::test]
+    async fn a_dismissed_prompt_is_scripted_for_the_install_only() {
+        let a = DismissInstall;
+        assert_eq!(
+            a.check(":1.1", action::UPDATE).await,
+            Err(Denied::Dismissed)
+        );
+        for other in [action::READ, action::CHECK, action::GO_BACK] {
+            assert_eq!(a.check(":1.1", other).await, Ok(()));
+        }
     }
 
     #[tokio::test]
