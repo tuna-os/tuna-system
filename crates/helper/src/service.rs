@@ -19,6 +19,7 @@ pub enum DbusError {
     Busy(String),
     NotImage(String),
     Failed(String),
+    StateUnknown(String),
 }
 
 impl From<Error> for DbusError {
@@ -29,6 +30,7 @@ impl From<Error> for DbusError {
             Error::Busy => DbusError::Busy(e.to_string()),
             Error::NotImage => DbusError::NotImage(e.to_string()),
             Error::Failed(m) => DbusError::Failed(m),
+            Error::StateUnknown(m) => DbusError::StateUnknown(m),
         }
     }
 }
@@ -140,6 +142,7 @@ mod tests {
             (Error::Busy, error::BUSY),
             (Error::NotImage, error::NOT_IMAGE),
             (Error::Failed("why".into()), error::FAILED),
+            (Error::StateUnknown("why".into()), error::STATE_UNKNOWN),
         ];
         for (engine_error, name) in cases {
             assert_eq!(DbusError::from(engine_error).name().as_str(), name);

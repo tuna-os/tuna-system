@@ -73,6 +73,9 @@ pub enum Error {
     NotImage,
     #[error("{0}")]
     Failed(String),
+    /// The work succeeded, but the state could not be read afterwards.
+    #[error("{0}")]
+    StateUnknown(String),
 }
 
 /// Told when the running operation changes.
@@ -153,12 +156,23 @@ impl Engine {
 }
 
 async fn work(bootc: &dyn Bootc, op: Operation) -> Result<String, Error> {
-    if let Some(args) = op.work() {
-        let out = exec(bootc, args).await?;
-        if !out.success {
-            return Err(Error::Failed(tail(&out)));
-        }
+    let Some(args) = op.work() else {
+        return read_state(bootc).await;
+    };
+    let out = exec(bootc, args).await?;
+    if !out.success {
+        return Err(Error::Failed(tail(&out)));
     }
+    // The change is made. A failure from here on must not say that it failed.
+    read_state(bootc).await.map_err(|e| match e {
+        Error::Failed(why) => Error::StateUnknown(why),
+        // bootc did the work just now, so this is not a system without it.
+        Error::NotImage => Error::StateUnknown(e.to_string()),
+        other => other,
+    })
+}
+
+async fn read_state(bootc: &dyn Bootc) -> Result<String, Error> {
     let out = exec(bootc, STATUS).await?;
     if !out.success {
         return Err(Error::Failed(tail(&out)));
@@ -251,6 +265,7 @@ mod tests {
         missing: bool,
         io_error: Option<std::io::ErrorKind>,
         status: String,
+        status_io_error: Option<std::io::ErrorKind>,
         gate: Option<Arc<tokio::sync::Notify>>,
     }
     #[async_trait]
@@ -262,6 +277,11 @@ mod tests {
                 .push(args.iter().map(|s| s.to_string()).collect());
             if let Some(kind) = self.io_error {
                 return Err(std::io::Error::new(kind, "injected I/O error"));
+            }
+            if args[0] == "status"
+                && let Some(kind) = self.status_io_error
+            {
+                return Err(kind.into());
             }
             if self.missing {
                 return Err(std::io::ErrorKind::NotFound.into());
@@ -305,6 +325,7 @@ mod tests {
                 missing: false,
                 io_error: None,
                 status: status_text(),
+                status_io_error: None,
                 gate: None,
             },
             calls,
@@ -412,13 +433,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unread_state_after_work_is_not_a_failed_change() {
+        for op in [Operation::Check, Operation::Install, Operation::GoBack] {
+            let (mut failing, _) = script();
+            failing.fail_on = Some("status");
+            let (mut garbage, _) = script();
+            garbage.status = "not json".into();
+            let (mut broken, _) = script();
+            broken.status_io_error = Some(std::io::ErrorKind::PermissionDenied);
+            let (mut gone, _) = script();
+            gone.status_io_error = Some(std::io::ErrorKind::NotFound);
+            for s in [failing, garbage, broken, gone] {
+                let e = engine(Ok(()), s);
+                let got = e.run(":1.5", op, &()).await;
+                assert!(
+                    matches!(got, Err(Error::StateUnknown(_))),
+                    "{op:?}: {got:?}"
+                );
+                assert_eq!(e.current(), None, "the slot is free again");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_change_is_failed() {
+        for (op, command) in [
+            (Operation::GoBack, "rollback"),
+            (Operation::Install, "upgrade"),
+        ] {
+            let (mut s, calls) = script();
+            s.fail_on = Some(command);
+            let e = engine(Ok(()), s);
+            let got = e.run(":1.5", op, &()).await;
+            assert!(matches!(got, Err(Error::Failed(_))), "{op:?}: {got:?}");
+            assert_eq!(args(&calls).len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_plain_read_is_failed() {
+        let (mut s, _) = script();
+        s.fail_on = Some("status");
+        let e = engine(Ok(()), s);
+        assert!(matches!(
+            e.run(":1.5", Operation::Read, &()).await,
+            Err(Error::Failed(_))
+        ));
+    }
+
+    #[tokio::test]
     async fn a_status_failure_after_work_returns_its_message() {
         let (mut s, calls) = script();
         s.fail_on = Some("status");
         let e = engine(Ok(()), s);
         assert!(matches!(
             e.run(":1.5", Operation::Check, &()).await,
-            Err(Error::Failed(msg)) if msg.contains("registry unreachable")
+            Err(Error::StateUnknown(msg)) if msg.contains("registry unreachable")
         ));
         assert_eq!(
             args(&calls),
