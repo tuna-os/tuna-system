@@ -34,6 +34,9 @@ pub enum Scenario {
     Background,
     /// The window is closed during an install, which then fails.
     BackgroundFailure,
+    /// The window is closed during an install, and then the password prompt is
+    /// dismissed. The app quits by itself.
+    BackgroundDismissed,
 }
 
 impl Scenario {
@@ -48,6 +51,7 @@ impl Scenario {
             "no-previous" => Scenario::NoPrevious,
             "background" => Scenario::Background,
             "background-failure" => Scenario::BackgroundFailure,
+            "background-dismissed" => Scenario::BackgroundDismissed,
             _ => return None,
         })
     }
@@ -177,6 +181,11 @@ pub fn run(ctl: Rc<Controller>, dir: PathBuf, scenario: Scenario) {
             }
             Scenario::Background => background(&ctl, &dir).await,
             Scenario::BackgroundFailure => background_failure(&ctl, &dir).await,
+            Scenario::BackgroundDismissed => {
+                // Its end is the app quitting by itself, not a `quit` from here.
+                background_dismissed(&ctl, &ended).await;
+                return;
+            }
         }
         ended.set(true);
         // Quit the application. An open dialog would keep a plain window close
@@ -405,4 +414,22 @@ async fn background_failure(ctl: &Controller, dir: &Path) {
     pause(500).await;
     assert!(has_revealed_banner(ctl.window.upcast_ref()));
     shoot(ctl, dir, "background-failure-overview");
+}
+
+/// The install never starts, so the app takes its notification back and quits.
+/// The shutdown handler of `run` fails a quit before `ended` is set.
+async fn background_dismissed(ctl: &Controller, ended: &Cell<bool>) {
+    let app = ctl.window.application().expect("the window has an app");
+    // Keeps the app alive while the test looks at the notifications.
+    let hold = app.hold();
+    install_and_close(ctl, &app).await;
+    assert!(until(|| !ctl.is_busy()).await, "the call ends");
+    pause(300).await;
+    assert!(shown(&app).await.is_empty(), "no notification stays");
+    ended.set(true);
+    drop(hold);
+    // The process ends during this wait, unless something still keeps it.
+    pause(5000).await;
+    eprintln!("screenshots: the app still runs after a dismissed install");
+    std::process::exit(5);
 }
