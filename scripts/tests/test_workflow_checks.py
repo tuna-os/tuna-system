@@ -115,6 +115,106 @@ class ActionPinsTest(unittest.TestCase):
                     run("check-workflow-action-pins.py", f"      {line}\n"), 0
                 )
 
+    def assert_exit(self, code, *workflows):
+        for workflow in workflows:
+            with self.subTest(workflow=workflow):
+                self.assertEqual(
+                    run("check-workflow-action-pins.py", workflow + "\n"), code
+                )
+
+    def test_doubled_single_quote_does_not_end_a_string(self):
+        self.assert_exit(
+            1,
+            "- { name: 'a '' b ', uses: evil/x@main, id: 'y' }",
+            "- { name: 'x '' ', uses: evil/x@main } # '",
+        )
+        self.assert_exit(0, "- run: 'echo ''{uses: x}'''")
+
+    def test_quote_inside_a_plain_scalar_is_an_ordinary_character(self):
+        self.assert_exit(
+            1,
+            "- { name: Build 'n test, uses: evil/x@main } # that's all",
+            "- { name: Build 'n test, uses: evil/x@main, id: o' }",
+            '- { name: a " b, uses: evil/x@main } # "',
+            '- { name: a " b, uses: evil/x@main, id: o" }',
+            "- { name: a:'b, uses: evil/x@main } # '",
+        )
+
+    def test_plain_block_value_is_not_searched(self):
+        self.assert_exit(
+            0,
+            "- run: echo a, uses: b",
+            "- run: jq -n '[{uses: 1}]'",
+            "run: echo ${{ x }}, uses: b",
+        )
+
+    def test_flow_collection_behind_other_syntax_is_checked(self):
+        self.assert_exit(
+            1,
+            "steps: [{ uses: evil/x@main }]",
+            '"a: b": { uses: evil/x@main }',
+            "- - { uses: evil/x@main }",
+            "- &step { uses: evil/x@main }",
+            "step: !!map { uses: evil/x@main }",
+            "- - uses: evil/x@main",
+            "- &step uses: evil/x@main",
+            "- { ? uses : evil/x@main }",
+            "- { &k uses: evil/x@main }",
+        )
+
+    def test_flow_collection_over_several_lines(self):
+        self.assert_exit(
+            1,
+            "- {\n    name: a, uses: evil/x@main }",
+            "- { name: a,\n    'b': c, uses: evil/x@main }",
+            '- { name: "a\n    b", uses: evil/x@main }',
+            "steps: [\n  { name: Build 'n test,\n    id: o', uses: evil/x@main } ]",
+        )
+        self.assert_exit(
+            0,
+            f"- {{\n    name: a, uses: evil/x@{SHA} }}",
+            "- { name: a }\n- run: echo a, uses: b",
+        )
+
+    def test_comment_or_string_is_not_taken_for_a_block_key(self):
+        self.assert_exit(
+            0,
+            "- name: a # note: { uses: evil/x@main }",
+            "- run: 'x: { uses: evil/x@main }'",
+            "- 'x: { uses: evil/x@main }'",
+            "- &a 'x: { uses: evil/x@main }'",
+        )
+
+    def test_quoted_string_over_several_lines(self):
+        self.assert_exit(
+            1,
+            '- { name: "a\n    ", uses: evil/x@main, id: "y" }',
+            "- { name: 'a\n    ', uses: evil/x@main, id: 'y' }",
+        )
+        self.assert_exit(0, "- { name: 'a\n    { uses: evil/x@main }' }")
+
+    def test_block_scalar_is_not_read_as_yaml(self):
+        for header in ("|", ">-", "|2 # note"):
+            script = f"- run: {header}\n    {{ echo a, '\n    {{ uses: b }}\n\n"
+            self.assert_exit(0, script)
+            # The block ends where the indentation does.
+            self.assert_exit(
+                1,
+                script + "  env: { uses: evil/x@main }",
+                script + "- { name: 'a', uses: evil/x@main }",
+            )
+
+    def test_value_on_the_next_line_is_flagged(self):
+        self.assert_exit(
+            1,
+            "- uses:\n    evil/x@main",
+            "- uses: # note\n    evil/x@main",
+        )
+
+    def test_flow_sequence_ends_a_value(self):
+        self.assert_exit(0, f"steps: [ uses: evil/x@{SHA} ]")
+        self.assert_exit(1, "steps: [ uses: evil/x@main ]")
+
 
 if __name__ == "__main__":
     unittest.main()

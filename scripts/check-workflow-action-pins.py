@@ -26,8 +26,10 @@ current and trustworthy; this script only checks coverage.
 
 It is intentionally dependency-free: it scans plain text for `uses` keys so it
 runs on the ubuntu runner without a `pip install`. It does not parse YAML. It
-reads one line at a time, finds the key in block and flow style, and ignores one
-inside a comment or a quoted string on that line.
+finds the key in block style, and in flow collections that start a value, also
+over several lines. It ignores one inside a comment, inside a quoted string in a
+flow collection, inside a block scalar unless a line there starts with the key,
+or inside a plain or quoted block-style value on the same line.
 
 Usage:
     python3 check-workflow-action-pins.py .github/workflows [--json] [--quiet]
@@ -44,14 +46,34 @@ from pathlib import Path
 
 # The `uses` key: bare or quoted, with optional space before the colon.
 USES_KEY = r"""(?:uses|"uses"|'uses')\s*:"""
+# A YAML anchor or tag, which may stand before a key or a value.
+PROPERTIES = r"(?:[&!][^\s,\[\]{}]*\s+)*"
+# What may stand before a block-style key or value: list and complex-key marks.
+BLOCK_PREFIX = rf"^\s*(?:[-?]\s+)*{PROPERTIES}"
 # A block-style key, optionally as a list item (`- uses:`), capturing the value.
-USES_RE = re.compile(rf"^\s*(?:-\s+)?{USES_KEY}\s*(?P<value>.+?)\s*$")
-# The same key inside a flow collection, where the value ends at `,` or `}`.
-# Quoted strings and comments are matched too, so that a key in them is skipped.
+# An empty one is flagged: the value on a following line is not read.
+USES_RE = re.compile(rf"{BLOCK_PREFIX}{USES_KEY}\s*(?P<value>.*?)\s*$")
+# A quoted string. A single-quoted one escapes its quote by doubling it.
+QUOTED = r"""(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*')"""
+# A plain block-style key. It holds no `: ` or comment, and it does not start
+# like a quoted string, a collection, a list mark, an anchor or a tag.
+PLAIN_KEY = r"""(?![-?]\s)[^\s\[{'"#&!](?:(?!:\s|\s#).)*"""
+# The start of a line whose value is a flow collection, up to its `[` or `{`.
+FLOW_START_RE = re.compile(
+    rf"""{BLOCK_PREFIX}(?:(?:{QUOTED}|{PLAIN_KEY}):\s+{PROPERTIES})??(?=[\[{{])"""
+)
+# The start of a block scalar (`run: |`). Its text is indented past `indent`.
+BLOCK_SCALAR_RE = re.compile(
+    rf"""^(?P<indent>\s*(?:[-?]\s+)*){PROPERTIES}(?:(?:{QUOTED}|{PLAIN_KEY}):\s+{PROPERTIES})?"""
+    r"""[|>][-+0-9]*\s*(?:#.*)?$"""
+)
+# The `uses` key inside a flow collection, where the value ends at `,`, `}` or `]`.
+FLOW_USES_RE = re.compile(rf"{USES_KEY}\s*(?P<value>{QUOTED}|[^,}}\]]*)")
+# The other tokens of a flow collection.
 FLOW_TOKEN_RE = re.compile(
-    rf"""[\[{{,]\s*{USES_KEY}\s*(?P<value>"[^"]*"|'[^']*'|[^,}}]*)"""
-    r"""|(?<![^\s\[{,:])(?:"(?:\\.|[^"\\])*"|'[^']*')"""
-    r"""|(?<!\S)#.*"""
+    rf"""(?P<space>\s+)|(?P<comment>(?<!\S)#.*)|(?P<open>[\[{{])|(?P<close>[\]}}])"""
+    rf"""|(?P<separator>,|[?:](?!\S))|(?P<property>[&!][^\s,\[\]{{}}]*)"""
+    rf"""|(?P<quoted>{QUOTED})(?P<colon>\s*:)?|(?P<plain>[^\s,\[\]{{}}:]+|:)"""
 )
 # An immutable ref is a full 40-character lowercase hex commit SHA.
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -182,16 +204,85 @@ def check_uses_value(value, self_repo=None, locked=frozenset()):
     )
 
 
-def find_uses_values(line):
-    """Return the value of every `uses` key on one workflow line."""
-    match = USES_RE.match(line)
-    if match is not None:
-        return [match.group("value")]
-    return [
-        token.group("value")
-        for token in FLOW_TOKEN_RE.finditer(line)
-        if token.group("value") is not None
-    ]
+def _scan_flow(line, position, depth, at_start):
+    """Scan flow-collection text for `uses` keys.
+
+    `depth` counts the open brackets, and `at_start` says whether a key or value
+    can start here. Return the values found, both states after the line, and the
+    quote of a string that is still open there.
+    """
+    values = []
+    while position < len(line):
+        if at_start:
+            key = FLOW_USES_RE.match(line, position)
+            if key is not None:
+                values.append(key.group("value"))
+                position = key.end()
+                at_start = False
+                continue
+        elif line[position] in "'\"":
+            # Inside a scalar, a quote is an ordinary character.
+            position += 1
+            continue
+        token = FLOW_TOKEN_RE.match(line, position)
+        if at_start and token.lastgroup == "plain" and line[position] in "'\"":
+            return values, depth, at_start, line[position]
+        position = token.end()
+        kind = token.lastgroup
+        if kind == "comment":
+            break
+        if kind == "open":
+            depth += 1
+            at_start = True
+        elif kind == "close":
+            depth -= 1
+            at_start = False
+            if depth <= 0:
+                break
+        elif kind in ("separator", "colon"):
+            # `colon` ends a quoted key, which needs no space after it.
+            at_start = True
+        elif kind in ("quoted", "plain"):
+            at_start = False
+    return values, depth, at_start, ""
+
+
+def find_uses_values(lines):
+    """Return the value of every `uses` key in the lines of one workflow.
+
+    A block-style value that is a plain, quoted or block scalar is not searched
+    for flow keys. A flow collection may continue over several lines.
+    """
+    values = []
+    depth, at_start, quote = 0, True, ""
+    # The indentation of the open block scalar's key, or None outside one.
+    block_indent = None
+    for line in lines:
+        block = USES_RE.match(line)
+        if block is not None:
+            values.append(block.group("value"))
+            continue
+        if block_indent is not None:
+            if not line.strip() or len(line) - len(line.lstrip()) > block_indent:
+                continue
+            block_indent = None
+        position = 0
+        if quote:
+            # Read the rest of the open string as one that starts here.
+            line, at_start = quote + line, True
+        elif depth <= 0:
+            scalar = BLOCK_SCALAR_RE.match(line)
+            if scalar is not None:
+                block_indent = len(scalar.group("indent"))
+                continue
+            start = FLOW_START_RE.match(line)
+            if start is None:
+                continue
+            position = start.end()
+            depth, at_start = 0, True
+        found, depth, at_start, quote = _scan_flow(line, position, depth, at_start)
+        values.extend(found)
+    return values
 
 
 def check_file(path, self_repo=None):
@@ -202,11 +293,10 @@ def check_file(path, self_repo=None):
     """
     locked = load_lockfile(path.parent).get(path.name, frozenset())
     violations = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        for value in find_uses_values(line):
-            violation = check_uses_value(value, self_repo, locked)
-            if violation is not None:
-                violations.append(violation)
+    for value in find_uses_values(path.read_text(encoding="utf-8").splitlines()):
+        violation = check_uses_value(value, self_repo, locked)
+        if violation is not None:
+            violations.append(violation)
     return violations
 
 
