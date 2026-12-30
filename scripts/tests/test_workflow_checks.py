@@ -76,6 +76,45 @@ class ActionPinsTest(unittest.TestCase):
         self.assertEqual(self.check('"./.github/actions/setup"'), 0)
         self.assertEqual(self.check("actions/checkout"), 1)
 
+    # `{}` stands for the reference.
+    SPELLINGS = (
+        "- {{ uses: {} }}",
+        "- {{ name: a, uses: {} }}",
+        "- {{ uses: {}, with: {{ b: c }} }}",
+        "- {{uses: {}}}",
+        '- {{ "uses":"{}" }}',
+        "- {{ name: 'it''s', 'uses': '{}' }} # note",
+        '- "uses": {}',
+        "- 'uses': {}",
+        "- uses : {}",
+    )
+
+    def test_every_spelling_of_the_key_is_checked(self):
+        for spelling in self.SPELLINGS:
+            for ref, code in (("main", 1), (SHA, 0)):
+                line = spelling.format(f"evil/x@{ref}")
+                with self.subTest(line=line):
+                    self.assertEqual(
+                        run("check-workflow-action-pins.py", f"      {line}\n"), code
+                    )
+
+    def test_every_flow_mapping_on_a_line_is_checked(self):
+        line = f"    steps: [{{ uses: a/b@{SHA} }}, {{ uses: a/b@main }}]\n"
+        self.assertEqual(run("check-workflow-action-pins.py", line), 1)
+
+    def test_spellings_in_comments_and_strings_are_ignored(self):
+        for line in (
+            "# - { uses: evil/x@main }",
+            "- name: a # { uses: evil/x@main }",
+            '# "uses": evil/x@main',
+            '- run: "echo { uses: evil/x@main }"',
+            "- run: jq '{uses: .a}'",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    run("check-workflow-action-pins.py", f"      {line}\n"), 0
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,9 +24,10 @@ lockfile entry lists it. Reusable workflow calls
 still need a SHA. `gh actions-lock --verify` checks that the lockfile itself is
 current and trustworthy; this script only checks coverage.
 
-It is intentionally dependency-free: it scans plain text for `uses:` lines so it
-runs on the ubuntu runner without a `pip install`. It does not parse YAML, so it
-ignores any `uses:` that lives inside a comment or a string value.
+It is intentionally dependency-free: it scans plain text for `uses` keys so it
+runs on the ubuntu runner without a `pip install`. It does not parse YAML. It
+reads one line at a time, finds the key in block and flow style, and ignores one
+inside a comment or a quoted string on that line.
 
 Usage:
     python3 check-workflow-action-pins.py .github/workflows [--json] [--quiet]
@@ -41,8 +42,17 @@ import re
 import sys
 from pathlib import Path
 
-# A `uses:` key, optionally as a list item (`- uses:`), capturing the value.
-USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(?P<value>.+?)\s*$")
+# The `uses` key: bare or quoted, with optional space before the colon.
+USES_KEY = r"""(?:uses|"uses"|'uses')\s*:"""
+# A block-style key, optionally as a list item (`- uses:`), capturing the value.
+USES_RE = re.compile(rf"^\s*(?:-\s+)?{USES_KEY}\s*(?P<value>.+?)\s*$")
+# The same key inside a flow collection, where the value ends at `,` or `}`.
+# Quoted strings and comments are matched too, so that a key in them is skipped.
+FLOW_TOKEN_RE = re.compile(
+    rf"""[\[{{,]\s*{USES_KEY}\s*(?P<value>"[^"]*"|'[^']*'|[^,}}]*)"""
+    r"""|(?<![^\s\[{,:])(?:"(?:\\.|[^"\\])*"|'[^']*')"""
+    r"""|(?<!\S)#.*"""
+)
 # An immutable ref is a full 40-character lowercase hex commit SHA.
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 # A container image is immutable only when it is named by its digest.
@@ -172,15 +182,16 @@ def check_uses_value(value, self_repo=None, locked=frozenset()):
     )
 
 
-def check_line(line, self_repo=None, locked=frozenset()):
-    """Return a violation string for one workflow line, or None."""
-    # Skip comment lines outright; a `uses:` inside a comment is not a real ref.
-    if line.lstrip().startswith("#"):
-        return None
+def find_uses_values(line):
+    """Return the value of every `uses` key on one workflow line."""
     match = USES_RE.match(line)
-    if match is None:
-        return None
-    return check_uses_value(match.group("value"), self_repo, locked)
+    if match is not None:
+        return [match.group("value")]
+    return [
+        token.group("value")
+        for token in FLOW_TOKEN_RE.finditer(line)
+        if token.group("value") is not None
+    ]
 
 
 def check_file(path, self_repo=None):
@@ -192,9 +203,10 @@ def check_file(path, self_repo=None):
     locked = load_lockfile(path.parent).get(path.name, frozenset())
     violations = []
     for line in path.read_text(encoding="utf-8").splitlines():
-        violation = check_line(line, self_repo, locked)
-        if violation is not None:
-            violations.append(violation)
+        for value in find_uses_values(line):
+            violation = check_uses_value(value, self_repo, locked)
+            if violation is not None:
+                violations.append(violation)
     return violations
 
 
