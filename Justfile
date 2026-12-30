@@ -5,7 +5,7 @@ default:
     @just --list
 
 # The command CI invokes.
-check: fmt-check lint test data-check
+check: fmt-check lint test script-test data-check
 
 fmt:
     cargo fmt --all
@@ -19,6 +19,10 @@ lint:
 # Unit tests of the data layer and the helper, with the scripted test helper.
 test:
     cargo test --workspace --features tuna-system-helper/mock
+
+# Unit tests of the workflow policy scripts.
+script-test:
+    python3 -B -m unittest discover -s scripts/tests
 
 # Fuzz both external-input parsers for a bounded run.
 fuzz:

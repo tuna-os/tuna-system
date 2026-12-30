@@ -41,6 +41,14 @@ def _iter_documents(text):
     yield "\n".join(current)
 
 
+def _has_content(document):
+    """Return True if `document` has a line that is not blank or a comment."""
+    return any(
+        line.strip() and not line.lstrip().startswith("#")
+        for line in document.splitlines()
+    )
+
+
 def _has_top_level_permissions(document):
     """Return True if `document` declares a top-level `permissions:` value.
 
@@ -66,6 +74,8 @@ def _has_top_level_permissions(document):
             if match.group(1) == "permissions":
                 in_permissions = True
                 inline = match.group(2).strip()
+                if inline.startswith("#"):
+                    inline = ""
                 # An inline value declares intent: a scalar such as
                 # "permissions: read-all", or "permissions: {}", which grants
                 # no scopes at all.
@@ -81,7 +91,10 @@ def check_file(path):
     """Return a list of violation strings for one workflow file."""
     violations = []
     text = path.read_text(encoding="utf-8")
-    for document in _iter_documents(text):
+    # A leading `---` leaves an empty chunk before it, which is no document.
+    documents = [d for d in _iter_documents(text) if _has_content(d)]
+    # A file with no real document declares nothing, so it is still checked.
+    for document in documents or [""]:
         if not _has_top_level_permissions(document):
             violations.append(f"{path}: missing top-level `permissions:` block")
     return violations

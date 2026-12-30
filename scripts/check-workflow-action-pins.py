@@ -10,7 +10,8 @@ reusable actions and workflows it means a push to tuna-os/.github main cascades
 into every consumer repo that references it.
 
 The only ref that is safe is an immutable 40-character commit SHA. This script
-flags every `uses:` whose ref is anything else, so the org's existing practice of
+flags every `uses:` whose ref is anything else (a `docker://` image needs a
+`@sha256:` digest; only a `./` path may have no ref), so the org's existing practice of
 pinning third-party actions (cde723d) is enforced going forward and the
 self-referential internal actions are caught too.
 
@@ -44,6 +45,8 @@ from pathlib import Path
 USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(?P<value>.+?)\s*$")
 # An immutable ref is a full 40-character lowercase hex commit SHA.
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+# A container image is immutable only when it is named by its digest.
+DOCKER_DIGEST_RE = re.compile(r"^docker://[^@]+@sha256:[0-9a-f]{64}$")
 # A ref is everything after the `@` in a `uses:` value.
 REF_RE = re.compile(r"@(?P<ref>.+)$")
 # The lockfile that `gh actions-lock` writes next to the workflows.
@@ -68,15 +71,18 @@ def _strip_inline_comment(value):
     return value[:hash_index] if hash_index != -1 else value
 
 
-def _extract_ref(value):
-    """Return the ref part of a `uses:` value, or None if it is unpinned-by-form.
+def _unquote(value):
+    """Strip surrounding space and one pair of matching quotes from a value."""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        return value[1:-1]
+    return value
 
-    A relative reference (`./.github/workflows/reusable-lint.yml`) has no `@` and
-    is always pinned to the current tree, so it is not a violation.
-    """
-    if "@" not in value:
-        return None
-    return REF_RE.search(value).group("ref")
+
+def _extract_ref(value):
+    """Return the ref part of a `uses:` value, or None if it has no `@`."""
+    match = REF_RE.search(value)
+    return match.group("ref") if match else None
 
 
 def _lock_key(value):
@@ -140,18 +146,28 @@ def check_uses_value(value, self_repo=None, locked=frozenset()):
     `locked` holds the `owner/repo@ref` keys that this workflow's lockfile
     entry pins; a tag or branch reference listed there is compliant.
     """
-    value = _strip_inline_comment(value)
+    value = _unquote(_strip_inline_comment(value))
+    # A relative reference (`./.github/...`) is part of the current tree.
+    if value.startswith("./"):
+        return None
+    if value.startswith("docker://"):
+        if DOCKER_DIGEST_RE.match(value):
+            return None
+        return (
+            f"uses reference `{value}` is not pinned to an image digest -- "
+            f"use `docker://image@sha256:<digest>`"
+        )
     ref = _extract_ref(value)
     if ref is None:
-        return None
+        return f"uses reference `{value}` has no ref -- use a 40-character commit SHA"
     if SHA_RE.match(ref):
         return None
-    if self_repo and value.strip().lower().startswith(self_repo.lower() + "/"):
+    if self_repo and value.lower().startswith(self_repo.lower() + "/"):
         return None
     if _lock_key(value) in locked:
         return None
     return (
-        f"uses reference `{value.strip()}` is pinned to mutable ref `@{ref}` -- "
+        f"uses reference `{value}` is pinned to mutable ref `@{ref}` -- "
         f"use a 40-character commit SHA or lock it with `gh actions-lock`"
     )
 
