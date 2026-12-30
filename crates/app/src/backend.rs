@@ -20,6 +20,8 @@ pub struct CallError {
     pub not_image: bool,
     /// The person closed the password dialog. They know, so say nothing.
     pub cancelled: bool,
+    /// The change was made, but the new state is not known.
+    pub state_unknown: bool,
 }
 
 /// The four calls of the helper.
@@ -79,6 +81,7 @@ pub async fn call(call: Call) -> Result<String, CallError> {
         detail,
         not_image: false,
         cancelled: false,
+        state_unknown: false,
     };
     let helper = proxy(BUS_NAME, OBJECT_PATH, INTERFACE)
         .await
@@ -110,6 +113,7 @@ fn map_error(call: Call, mut err: glib::Error) -> CallError {
         Some(error::BUSY) => Failure::Busy,
         Some(error::NOT_IMAGE) => Failure::Check,
         Some(error::FAILED) => call.failure(),
+        Some(error::STATE_UNKNOWN) => Failure::Status,
         // Nothing on this computer can provide the service.
         Some("org.freedesktop.DBus.Error.ServiceUnknown") => Failure::NotInstalled,
         // The service did not start, or died: the bus says so in its own words.
@@ -121,6 +125,7 @@ fn map_error(call: Call, mut err: glib::Error) -> CallError {
         detail,
         not_image: name.as_deref() == Some(error::NOT_IMAGE),
         cancelled: name.as_deref() == Some(error::CANCELLED),
+        state_unknown: name.as_deref() == Some(error::STATE_UNKNOWN),
     }
 }
 
@@ -170,6 +175,23 @@ mod tests {
         }
         assert_eq!(failure_of(error::FAILED), Failure::Status);
         assert_eq!(failure_of(error::BUSY), Failure::Busy);
+    }
+
+    #[test]
+    fn a_change_with_an_unread_state_never_says_unchanged() {
+        for call in [
+            Call::GetStatus,
+            Call::CheckForUpdate,
+            Call::InstallUpdate,
+            Call::GoBack,
+        ] {
+            let err = gio::DBusError::new_for_dbus_error(error::STATE_UNKNOWN, "a detail");
+            let mapped = map_error(call, err);
+            assert_eq!(mapped.failure, Failure::Status, "{call:?}");
+            assert!(mapped.state_unknown, "{call:?}");
+        }
+        let err = gio::DBusError::new_for_dbus_error(error::FAILED, "a detail");
+        assert!(!map_error(Call::GoBack, err).state_unknown);
     }
 
     #[test]

@@ -24,4 +24,6 @@ pub mod error {
     pub const BUSY: &str = "org.tunaos.System1.Error.Busy";
     pub const NOT_IMAGE: &str = "org.tunaos.System1.Error.NotImage";
     pub const FAILED: &str = "org.tunaos.System1.Error.Failed";
+    /// The work succeeded, but the state could not be read afterwards.
+    pub const STATE_UNKNOWN: &str = "org.tunaos.System1.Error.StateUnknown";
 }

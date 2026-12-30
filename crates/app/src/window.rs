@@ -133,6 +133,11 @@ impl Model {
                 RunOutcome::Finished
             }
             Err(e) => {
+                // The old state is wrong now, and its buttons could undo the
+                // change. Without it the pages offer a fresh read.
+                if e.state_unknown {
+                    self.state = None;
+                }
                 self.failure = Some((e.failure, e.detail));
                 RunOutcome::Finished
             }
@@ -710,6 +715,7 @@ impl Controller {
                 detail: e.to_string(),
                 not_image: false,
                 cancelled: false,
+                state_unknown: false,
             })
         });
         let outcome = self.model.borrow_mut().finish_run(call, result);
@@ -1357,6 +1363,7 @@ mod tests {
             detail: "cancelled".into(),
             not_image: false,
             cancelled: true,
+            state_unknown: false,
         };
         let outcome = model.finish_run(Call::InstallUpdate, Err(err));
         assert_eq!(outcome, RunOutcome::Cancelled);
@@ -1391,6 +1398,7 @@ mod tests {
             detail: "connection reset".into(),
             not_image: false,
             cancelled: false,
+            state_unknown: false,
         };
         assert_eq!(
             fail_model.finish_run(Call::InstallUpdate, Err(err)),
@@ -1400,6 +1408,30 @@ mod tests {
             fail_model.failure,
             Some((Failure::Update, "connection reset".into()))
         );
+    }
+
+    #[test]
+    fn an_unread_state_after_a_change_leaves_no_stale_state() {
+        let host = available_host();
+        for call in [Call::InstallUpdate, Call::GoBack] {
+            let mut model = Model {
+                state: Some(SystemState::from_host(&host)),
+                checked: true,
+                busy: Some(Busy::GoingBack),
+                failure: None,
+            };
+            let err = CallError {
+                failure: Failure::Status,
+                detail: "no status".into(),
+                not_image: false,
+                cancelled: false,
+                state_unknown: true,
+            };
+            assert_eq!(model.finish_run(call, Err(err)), RunOutcome::Finished);
+            assert!(model.state.is_none(), "{call:?}");
+            assert!(model.busy.is_none());
+            assert_eq!(model.failure, Some((Failure::Status, "no status".into())));
+        }
     }
 
     #[test]
