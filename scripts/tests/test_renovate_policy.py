@@ -53,6 +53,50 @@ class RenovatePolicyTest(unittest.TestCase):
             ],
         )
 
+    def test_nested_false_does_not_hide_flat_automerge_of_a_rule(self):
+        flat = {"automerge": True}
+        nested = {"major": {"automerge": False}}
+        scope = {"matchPackageNames": ["x"]}
+        self.assert_exit(
+            1,
+            [
+                {"packageRules": [{**flat, **nested}]},
+                {"packageRules": [flat, nested]},
+                {"packageRules": [nested, flat]},
+                {"packageRules": [{**scope, **flat, **nested}]},
+                {"packageRules": [{**scope, **flat}, nested]},
+                {"packageRules": [flat, {**scope, **nested}]},
+                {**nested, "packageRules": [flat]},
+                # A scoped nested "false" does not clear a broad "true".
+                {**flat, "packageRules": [{**scope, **nested}]},
+            ],
+        )
+
+    def test_legacy_matcher_does_not_cancel_broad_automerge(self):
+        legacy = [
+            "paths",
+            "languages",
+            "baseBranchList",
+            "managers",
+            "datasources",
+            "depTypeList",
+            "packageName",
+            "packageNames",
+            "packagePattern",
+            "packagePatterns",
+            "sourceUrlPrefixes",
+        ]
+        self.assert_exit(
+            1,
+            [broad_automerge_then({key: ["y"]}) for key in legacy]
+            + [
+                {
+                    "automerge": True,
+                    "packageRules": [{"updateTypes": ["minor"], "automerge": False}],
+                }
+            ],
+        )
+
     def test_scoped_rule_does_not_cancel_broad_automerge(self):
         self.assert_exit(
             1,
