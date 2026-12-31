@@ -123,13 +123,28 @@ class RenovatePolicyTest(unittest.TestCase):
         self.assert_exit(1, configs)
 
     def test_builtin_presets_with_automerging_package_rules_are_rejected(self):
-        configs = []
+        major = {"matchUpdateTypes": ["major"]}
+        rejected = []
+        accepted = []
         for preset in [":automergeLinters", ":automergeTesters", ":automergeTypes"]:
-            configs += [
-                {"extends": [preset]},
+            nested = {"extends": [preset]}
+            rejected += [
+                nested,
                 {"extends": f"default{preset}", "automerge": False},
+                {"major": nested},
+                {"packageRules": [{**major, **nested}]},
+                {"packageRules": [{**major, "extends": f"default{preset}()"}]},
+                {"packageRules": [{**nested, "automerge": False}]},
+                {"packageRules": [{"major": nested}]},
+                {"packageRules": [{**major, "major": nested}]},
             ]
-        self.assert_exit(1, configs)
+            accepted += [
+                {"minor": nested},
+                {"packageRules": [{"matchUpdateTypes": ["minor"], **nested}]},
+                {"packageRules": [{"matchUpdateTypes": ["minor"], "major": nested}]},
+            ]
+        self.assert_exit(1, rejected)
+        self.assert_exit(0, accepted)
 
     def test_own_keys_override_builtin_presets(self):
         configs = []

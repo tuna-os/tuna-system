@@ -33,6 +33,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .gradle/
+.npm/
 
 # Local environment / secrets
 .env

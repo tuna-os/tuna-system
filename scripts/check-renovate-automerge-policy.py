@@ -92,6 +92,21 @@ def preset_names(settings: dict) -> list[str]:
     return [name.removeprefix("default").partition("(")[0] for name in extends]
 
 
+def scoped_presets(settings: dict, update_type: str) -> list[str]:
+    """Return the SCOPED_PRESETS that apply to update_type through settings.
+
+    They are looked for in what settings and its update_type object extend.
+    Their package rules beat the "automerge" of the object that extends them,
+    so no other key clears them.
+    """
+    return [
+        name
+        for source in (settings, settings.get(update_type, {}))
+        for name in preset_names(source)
+        if name in SCOPED_PRESETS
+    ]
+
+
 def expand(settings: dict) -> dict:
     """Return settings with the PRESETS it extends merged underneath them.
 
@@ -110,9 +125,9 @@ def check(config: dict) -> list[str]:
     """Return a list of human-readable violation descriptions, empty if none."""
     violations = {}  # risky type -> description of the rule that caused it
     # A scoped rule's violation is never cleared, so report these at once.
-    for name in preset_names(config):
-        if name in SCOPED_PRESETS:
-            violations[frozenset(RISKY_TYPES)] = f"preset {name}"
+    for t in RISKY_TYPES:
+        for name in scoped_presets(config, t):
+            violations[frozenset([t])] = f"preset {name}"
     config = expand(config)
 
     # Renovate applies packageRules, merges the update type's object
@@ -145,6 +160,8 @@ def check(config: dict) -> list[str]:
             label += " (package-scoped)"
 
         for t in applies_to:
+            for name in scoped_presets(rule, t):
+                violations.setdefault(frozenset([t]), f"{label} preset {name}")
             flat = rule.get("automerge")
             nested = rule.get(t, {}).get("automerge")
             # A scoped rule only ever adds a violation of its own; it never
