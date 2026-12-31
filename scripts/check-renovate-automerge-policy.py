@@ -70,37 +70,50 @@ def is_scoped(rule: dict) -> bool:
     )
 
 
-# Built-in presets that turn on automerge for majors, and what they expand to.
-# Other presets, remote ones included, are not resolved.
+# Built-in presets that set the flat "automerge" key. Other presets, remote ones
+# included, are not resolved.
 PRESETS = {
     ":automergeAll": {"automerge": True},
-    ":automergeMajor": {"major": {"automerge": True}},
+    ":automergeMajor": {"automerge": True},
+    ":automergeDisabled": {"automerge": False},
 }
+
+# Built-in presets that add a package-scoped packageRule with automerge on, for
+# every update type.
+SCOPED_PRESETS = {":automergeLinters", ":automergeTesters", ":automergeTypes"}
+
+
+def preset_names(settings: dict) -> list[str]:
+    """Return what settings extends, without "default" prefix or parameters."""
+    extends = settings.get("extends", [])
+    # Renovate accepts a single string in place of a list.
+    if isinstance(extends, str):
+        extends = [extends]
+    return [name.removeprefix("default").partition("(")[0] for name in extends]
 
 
 def expand(settings: dict) -> dict:
     """Return settings with the PRESETS it extends merged underneath them.
 
-    As in Renovate, the object's own keys override what it extends.
+    As in Renovate, a later preset overrides an earlier one, and the object's
+    own keys override what it extends.
     """
-    own = {k: expand(v) if k in RISKY_TYPES else v for k, v in settings.items()}
-    layers = [
-        PRESETS.get(name.removeprefix("default"), {})
-        for name in settings.get("extends", [])
-    ]
     merged = {}
-    for layer in [*layers, own]:
-        for key, value in layer.items():
-            if key in RISKY_TYPES:
-                value = {**merged.get(key, {}), **value}
-            merged[key] = value
+    for name in preset_names(settings):
+        merged.update(PRESETS.get(name, {}))
+    for key, value in settings.items():
+        merged[key] = expand(value) if key in RISKY_TYPES else value
     return merged
 
 
 def check(config: dict) -> list[str]:
     """Return a list of human-readable violation descriptions, empty if none."""
-    config = expand(config)
     violations = {}  # risky type -> description of the rule that caused it
+    # A scoped rule's violation is never cleared, so report these at once.
+    for name in preset_names(config):
+        if name in SCOPED_PRESETS:
+            violations[frozenset(RISKY_TYPES)] = f"preset {name}"
+    config = expand(config)
 
     # Renovate applies packageRules, merges the update type's object
     # ("major": {...}) over the result, then applies packageRules again. So:
