@@ -1677,7 +1677,12 @@ mod tests {
 
     #[test]
     fn rendered_widgets_show_unescaped_text_for_markup_versions() {
-        if adw::init().is_err() {
+        if let Err(err) = adw::init() {
+            // CI sets this, so that a missing display cannot pass as a skip.
+            assert!(
+                std::env::var_os("TUNA_REQUIRE_DISPLAY").is_none(),
+                "TUNA_REQUIRE_DISPLAY is set and GTK did not start: {err}"
+            );
             return;
         }
         let odd_text = "44.1 & <b>new";

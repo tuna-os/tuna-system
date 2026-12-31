@@ -30,12 +30,17 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False \
             cargo clippy rustfmt gcc pkgconf-pkg-config git just \
             gtk4-devel libadwaita-devel glib2-devel \
-            desktop-file-utils libappstream-glib appstream libxml2 python3
+            desktop-file-utils libappstream-glib appstream libxml2 python3 \
+            xorg-x11-server-Xvfb xauth
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # The widget tests need a display. The variable makes them fail,
+      # not skip, when there is none.
       - name: Run the local-equivalent checks
-        run: just check
+        env:
+          TUNA_REQUIRE_DISPLAY: "1"
+        run: xvfb-run -a just check
 
   # Draws every page against the scripted test helper under a virtual
   # display, and keeps the pictures. Nothing here touches a real system.
