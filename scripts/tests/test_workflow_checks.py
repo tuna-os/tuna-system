@@ -76,6 +76,198 @@ class ActionPinsTest(unittest.TestCase):
         self.assertEqual(self.check('"./.github/actions/setup"'), 0)
         self.assertEqual(self.check("actions/checkout"), 1)
 
+    # `{}` stands for the reference.
+    SPELLINGS = (
+        "- {{ uses: {} }}",
+        "- {{ name: a, uses: {} }}",
+        "- {{ uses: {}, with: {{ b: c }} }}",
+        "- {{uses: {}}}",
+        '- {{ "uses":"{}" }}',
+        "- {{ name: 'it''s', 'uses': '{}' }} # note",
+        '- "uses": {}',
+        "- 'uses': {}",
+        "- uses : {}",
+    )
+
+    def test_every_spelling_of_the_key_is_checked(self):
+        for spelling in self.SPELLINGS:
+            for ref, code in (("main", 1), (SHA, 0)):
+                line = spelling.format(f"evil/x@{ref}")
+                with self.subTest(line=line):
+                    self.assertEqual(
+                        run("check-workflow-action-pins.py", f"      {line}\n"), code
+                    )
+
+    def test_every_flow_mapping_on_a_line_is_checked(self):
+        line = f"    steps: [{{ uses: a/b@{SHA} }}, {{ uses: a/b@main }}]\n"
+        self.assertEqual(run("check-workflow-action-pins.py", line), 1)
+
+    def test_spellings_in_comments_and_strings_are_ignored(self):
+        for line in (
+            "# - { uses: evil/x@main }",
+            "- name: a # { uses: evil/x@main }",
+            '# "uses": evil/x@main',
+            '- run: "echo { uses: evil/x@main }"',
+            "- run: jq '{uses: .a}'",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    run("check-workflow-action-pins.py", f"      {line}\n"), 0
+                )
+
+    def assert_exit(self, code, *workflows):
+        for workflow in workflows:
+            with self.subTest(workflow=workflow):
+                self.assertEqual(
+                    run("check-workflow-action-pins.py", workflow + "\n"), code
+                )
+
+    def test_doubled_single_quote_does_not_end_a_string(self):
+        self.assert_exit(
+            1,
+            "- { name: 'a '' b ', uses: evil/x@main, id: 'y' }",
+            "- { name: 'x '' ', uses: evil/x@main } # '",
+        )
+        self.assert_exit(0, "- run: 'echo ''{uses: x}'''")
+
+    def test_quote_inside_a_plain_scalar_is_an_ordinary_character(self):
+        self.assert_exit(
+            1,
+            "- { name: Build 'n test, uses: evil/x@main } # that's all",
+            "- { name: Build 'n test, uses: evil/x@main, id: o' }",
+            '- { name: a " b, uses: evil/x@main } # "',
+            '- { name: a " b, uses: evil/x@main, id: o" }',
+            "- { name: a:'b, uses: evil/x@main } # '",
+        )
+
+    def test_plain_block_value_is_not_searched(self):
+        self.assert_exit(
+            0,
+            "- run: echo a, uses: b",
+            "- run: jq -n '[{uses: 1}]'",
+            "run: echo ${{ x }}, uses: b",
+        )
+
+    def test_flow_collection_behind_other_syntax_is_checked(self):
+        self.assert_exit(
+            1,
+            "steps: [{ uses: evil/x@main }]",
+            '"a: b": { uses: evil/x@main }',
+            "- - { uses: evil/x@main }",
+            "- &step { uses: evil/x@main }",
+            "step: !!map { uses: evil/x@main }",
+            "- - uses: evil/x@main",
+            "- &step uses: evil/x@main",
+            "- { ? uses : evil/x@main }",
+            "- { &k uses: evil/x@main }",
+        )
+
+    def test_flow_collection_over_several_lines(self):
+        self.assert_exit(
+            1,
+            "- {\n    name: a, uses: evil/x@main }",
+            "- { name: a,\n    'b': c, uses: evil/x@main }",
+            '- { name: "a\n    b", uses: evil/x@main }',
+            "steps: [\n  { name: Build 'n test,\n    id: o', uses: evil/x@main } ]",
+        )
+        self.assert_exit(
+            0,
+            f"- {{\n    name: a, uses: evil/x@{SHA} }}",
+            "- { name: a }\n- run: echo a, uses: b",
+        )
+
+    def test_comment_or_string_is_not_taken_for_a_block_key(self):
+        self.assert_exit(
+            0,
+            "- name: a # note: { uses: evil/x@main }",
+            "- run: 'x: { uses: evil/x@main }'",
+            "- 'x: { uses: evil/x@main }'",
+            "- &a 'x: { uses: evil/x@main }'",
+        )
+
+    def test_quoted_string_over_several_lines(self):
+        self.assert_exit(
+            1,
+            '- { name: "a\n    ", uses: evil/x@main, id: "y" }',
+            "- { name: 'a\n    ', uses: evil/x@main, id: 'y' }",
+        )
+        self.assert_exit(0, "- { name: 'a\n    { uses: evil/x@main }' }")
+
+    def test_block_scalar_is_not_read_as_yaml(self):
+        for header in ("|", ">-", "|2 # note"):
+            script = f"- run: {header}\n    {{ echo a, '\n    {{ uses: b }}\n\n"
+            self.assert_exit(0, script)
+            # The block ends where the indentation does.
+            self.assert_exit(
+                1,
+                script + "  env: { uses: evil/x@main }",
+                script + "- { name: 'a', uses: evil/x@main }",
+            )
+
+    def test_value_on_the_next_line_is_flagged(self):
+        self.assert_exit(
+            1,
+            "- uses:\n    evil/x@main",
+            "- uses: # note\n    evil/x@main",
+        )
+
+    def test_key_on_a_continuation_line_of_a_flow_mapping(self):
+        self.assert_exit(
+            0,
+            f"- {{\n    uses: a/b@{SHA} }}",
+            f"- {{\n    uses: a/b@{SHA}, with: {{ b: c }} }}",
+            '- { name: "a\n    uses: evil/x@main" }',
+        )
+        self.assert_exit(
+            1,
+            "- {\n    uses: ./x, with: { uses: evil/x@main } }",
+            '- {\n    uses: ./a, name: "x\n    ", uses: evil/x@main }',
+            '- { name: "a\n    uses: ./", uses: evil/x@main }',
+        )
+
+    def test_space_before_the_colon_of_a_quoted_key(self):
+        self.assert_exit(
+            1,
+            '"steps" : [ { uses: evil/x@main } ]',
+            "- 'a' : { uses: evil/x@main }",
+        )
+        self.assert_exit(0, '"run" : |\n  { uses: b }')
+
+    def test_block_value_over_several_lines_is_not_read_as_yaml(self):
+        # Each value holds text that looks like the start of a flow collection.
+        values = (
+            "a:\n- run: 'echo\n    {'",
+            'a:\n- run: "echo\n\n    { \\"\n    "',
+            "a:\n- run: echo\n\n    {a, '",
+            "a:\n- run:\n    echo\n    [ '",
+            "a:\n- run:\n    'echo\n    {'",
+            "a:\n- - echo\n    { '",
+            "a:\n- run: &x !!str echo\n    { '",
+            "a:\n- run:\n    |\n    { '",
+            "a:\n- |\n  { '",
+            "--- |\n  { '\n---\na:",
+        )
+        for value in values:
+            self.assert_exit(1, value + "\n- { uses: evil/x@main }")
+            self.assert_exit(0, value + f"\n- {{ uses: evil/x@{SHA} }}")
+        self.assert_exit(
+            0,
+            "- run: 'echo\n    { uses: evil/x@main }'",
+            "- run: echo\n    { uses, evil }\n    [uses]",
+            "- run: 'echo ''\n    { uses: evil/x@main }'",
+        )
+
+    def test_comment_ends_a_plain_value(self):
+        self.assert_exit(
+            1,
+            "a:\n  - b # c\n  - { uses: evil/x@main }",
+            "a: b\n # c\n { uses: evil/x@main }",
+        )
+
+    def test_flow_sequence_ends_a_value(self):
+        self.assert_exit(0, f"steps: [ uses: evil/x@{SHA} ]")
+        self.assert_exit(1, "steps: [ uses: evil/x@main ]")
+
 
 if __name__ == "__main__":
     unittest.main()
