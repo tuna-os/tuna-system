@@ -43,6 +43,30 @@ class PermissionsTest(unittest.TestCase):
         workflow = "---\npermissions: {}\n---\njobs: {}\n"
         self.assertEqual(self.check(workflow), 1)
 
+    def test_any_line_at_column_zero_ends_the_block(self):
+        for key in ('"on":', "'on':", "? on", "on :"):
+            with self.subTest(key=key):
+                workflow = f"permissions:\n{key}\n  push:\n"
+                self.assertEqual(self.check(workflow), 1)
+
+    def test_quoted_permissions_key_is_accepted(self):
+        for key in ('"permissions"', "'permissions'"):
+            with self.subTest(key=key):
+                self.assertEqual(self.check(f"{key}: {{}}\njobs: {{}}\n"), 0)
+
+    def test_missing_directory_is_reported_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = SCRIPTS / "check-workflow-permissions.py"
+            result = subprocess.run(
+                [sys.executable, str(script), str(Path(directory, "absent"))],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no such directory", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
 
 class ActionPinsTest(unittest.TestCase):
     def check(self, value):
