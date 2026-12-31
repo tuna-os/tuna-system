@@ -15,7 +15,8 @@ counts: it grants no scopes, the strictest declaration there is.
 Usage:
     python3 check-workflow-permissions.py .github/workflows [--json] [--quiet]
 
-Exit code is 0 when every workflow is compliant, 1 otherwise.
+Exit code is 0 when every workflow is compliant, 1 when one is not, and 2 when
+the directory does not exist.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ import re
 import sys
 from pathlib import Path
 
-TOP_LEVEL_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$")
+PERMISSIONS_KEY = re.compile(r"""^(["']?)permissions\1:\s*(.*)$""")
 DOC_SEPARATOR = re.compile(r"^---\s*$")
 
 
@@ -65,13 +66,11 @@ def _has_top_level_permissions(document):
             continue
         indent = len(raw) - len(raw.lstrip(" "))
         if indent == 0:
-            match = TOP_LEVEL_KEY.match(raw)
-            if match is None:
-                continue
+            # Any content at column 0, however it is spelled, ends the block.
             if in_permissions:
-                # A new top-level key ended the permissions block.
                 return has_child
-            if match.group(1) == "permissions":
+            match = PERMISSIONS_KEY.match(raw)
+            if match:
                 in_permissions = True
                 inline = match.group(2).strip()
                 if inline.startswith("#"):
@@ -102,11 +101,7 @@ def check_file(path):
 
 def find_workflow_files(directory):
     """Return the .yml and .yaml files directly inside `directory`, sorted."""
-    if not directory.is_dir():
-        return [f"{directory}: no such directory"]
-
-    files = sorted(list(directory.glob("*.yml")) + list(directory.glob("*.yaml")))
-    return files
+    return sorted(list(directory.glob("*.yml")) + list(directory.glob("*.yaml")))
 
 
 def main(argv=None):
@@ -129,6 +124,10 @@ def main(argv=None):
         help="Emit no output; exit code alone reports the result.",
     )
     args = parser.parse_args(argv)
+
+    if not args.directory.is_dir():
+        print(f"{args.directory}: no such directory", file=sys.stderr)
+        return 2
 
     violations = []
     for path in find_workflow_files(args.directory):
