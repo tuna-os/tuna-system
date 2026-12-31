@@ -70,8 +70,36 @@ def is_scoped(rule: dict) -> bool:
     )
 
 
+# Built-in presets that turn on automerge for majors, and what they expand to.
+# Other presets, remote ones included, are not resolved.
+PRESETS = {
+    ":automergeAll": {"automerge": True},
+    ":automergeMajor": {"major": {"automerge": True}},
+}
+
+
+def expand(settings: dict) -> dict:
+    """Return settings with the PRESETS it extends merged underneath them.
+
+    As in Renovate, the object's own keys override what it extends.
+    """
+    own = {k: expand(v) if k in RISKY_TYPES else v for k, v in settings.items()}
+    layers = [
+        PRESETS.get(name.removeprefix("default"), {})
+        for name in settings.get("extends", [])
+    ]
+    merged = {}
+    for layer in [*layers, own]:
+        for key, value in layer.items():
+            if key in RISKY_TYPES:
+                value = {**merged.get(key, {}), **value}
+            merged[key] = value
+    return merged
+
+
 def check(config: dict) -> list[str]:
     """Return a list of human-readable violation descriptions, empty if none."""
+    config = expand(config)
     violations = {}  # risky type -> description of the rule that caused it
 
     # Renovate applies packageRules, merges the update type's object
@@ -91,7 +119,7 @@ def check(config: dict) -> list[str]:
         elif nested is not None:
             top_state[t] = False
 
-    for i, rule in enumerate(config.get("packageRules", [])):
+    for i, rule in enumerate(map(expand, config.get("packageRules", []))):
         match_types = rule.get("matchUpdateTypes")
         # No matchUpdateTypes at all means the rule applies to every update
         # type, major included.

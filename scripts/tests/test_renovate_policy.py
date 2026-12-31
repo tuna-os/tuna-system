@@ -107,6 +107,33 @@ class RenovatePolicyTest(unittest.TestCase):
             ],
         )
 
+    def test_builtin_automerge_presets_are_rejected(self):
+        major = {"matchUpdateTypes": ["major"]}
+        self.assert_exit(
+            1,
+            [
+                {"extends": ["config:recommended", ":automergeAll"]},
+                {"extends": [":automergeMajor"]},
+                {"extends": ["default:automergeAll"]},
+                {"extends": ["default:automergeMajor"]},
+                {"packageRules": [{**major, "extends": [":automergeAll"]}]},
+                {"packageRules": [{**major, "extends": [":automergeMajor"]}]},
+                {"major": {"extends": [":automergeAll"]}},
+                # A flat "false" does not override the nested "major.automerge".
+                {"extends": [":automergeMajor"], "automerge": False},
+            ],
+        )
+
+    def test_own_keys_override_builtin_presets(self):
+        self.assert_exit(
+            0,
+            [
+                {"extends": [":automergeAll"], "automerge": False},
+                {"extends": [":automergeMajor"], "major": {"automerge": False}},
+                {"packageRules": [{"extends": [":automergeAll"], "automerge": False}]},
+            ],
+        )
+
     def test_compliant_configs_are_accepted(self):
         self.assert_exit(
             0,
