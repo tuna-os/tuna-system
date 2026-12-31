@@ -211,6 +211,59 @@ class ActionPinsTest(unittest.TestCase):
             "- uses: # note\n    evil/x@main",
         )
 
+    def test_key_on_a_continuation_line_of_a_flow_mapping(self):
+        self.assert_exit(
+            0,
+            f"- {{\n    uses: a/b@{SHA} }}",
+            f"- {{\n    uses: a/b@{SHA}, with: {{ b: c }} }}",
+            '- { name: "a\n    uses: evil/x@main" }',
+        )
+        self.assert_exit(
+            1,
+            "- {\n    uses: ./x, with: { uses: evil/x@main } }",
+            '- {\n    uses: ./a, name: "x\n    ", uses: evil/x@main }',
+            '- { name: "a\n    uses: ./", uses: evil/x@main }',
+        )
+
+    def test_space_before_the_colon_of_a_quoted_key(self):
+        self.assert_exit(
+            1,
+            '"steps" : [ { uses: evil/x@main } ]',
+            "- 'a' : { uses: evil/x@main }",
+        )
+        self.assert_exit(0, '"run" : |\n  { uses: b }')
+
+    def test_block_value_over_several_lines_is_not_read_as_yaml(self):
+        # Each value holds text that looks like the start of a flow collection.
+        values = (
+            "a:\n- run: 'echo\n    {'",
+            'a:\n- run: "echo\n\n    { \\"\n    "',
+            "a:\n- run: echo\n\n    {a, '",
+            "a:\n- run:\n    echo\n    [ '",
+            "a:\n- run:\n    'echo\n    {'",
+            "a:\n- - echo\n    { '",
+            "a:\n- run: &x !!str echo\n    { '",
+            "a:\n- run:\n    |\n    { '",
+            "a:\n- |\n  { '",
+            "--- |\n  { '\n---\na:",
+        )
+        for value in values:
+            self.assert_exit(1, value + "\n- { uses: evil/x@main }")
+            self.assert_exit(0, value + f"\n- {{ uses: evil/x@{SHA} }}")
+        self.assert_exit(
+            0,
+            "- run: 'echo\n    { uses: evil/x@main }'",
+            "- run: echo\n    { uses, evil }\n    [uses]",
+            "- run: 'echo ''\n    { uses: evil/x@main }'",
+        )
+
+    def test_comment_ends_a_plain_value(self):
+        self.assert_exit(
+            1,
+            "a:\n  - b # c\n  - { uses: evil/x@main }",
+            "a: b\n # c\n { uses: evil/x@main }",
+        )
+
     def test_flow_sequence_ends_a_value(self):
         self.assert_exit(0, f"steps: [ uses: evil/x@{SHA} ]")
         self.assert_exit(1, "steps: [ uses: evil/x@main ]")
