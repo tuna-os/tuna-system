@@ -51,13 +51,14 @@ impl System1 {
         emitter: &SignalEmitter<'_>,
         op: Operation,
     ) -> Result<String, DbusError> {
+        let call = self.engine.begin_call();
         self.activity.notify_one();
         let sender = header
             .sender()
             .ok_or_else(|| DbusError::NotAllowed("the caller has no bus name".into()))?
             .to_string();
         let tell = Tell(emitter.to_owned());
-        let result = self.engine.run(&sender, op, &tell).await;
+        let result = self.engine.run_registered(call, &sender, op, &tell).await;
         self.activity.notify_one();
         Ok(result?)
     }
