@@ -107,6 +107,69 @@ class RenovatePolicyTest(unittest.TestCase):
             ],
         )
 
+    def test_builtin_automerge_presets_are_rejected(self):
+        major = {"matchUpdateTypes": ["major"]}
+        configs = [{"extends": ["config:recommended", ":automergeAll"]}]
+        for preset in [":automergeAll", ":automergeMajor"]:
+            for extends in [[preset], preset, [f"default{preset}"], [f"{preset}()"]]:
+                nested = {"extends": extends}
+                configs += [
+                    nested,
+                    {"major": nested},
+                    {"packageRules": [{**major, **nested}]},
+                    {"packageRules": [{"major": nested}]},
+                    {"packageRules": [{**nested, "major": {"automerge": False}}]},
+                ]
+        self.assert_exit(1, configs)
+
+    def test_builtin_presets_with_automerging_package_rules_are_rejected(self):
+        major = {"matchUpdateTypes": ["major"]}
+        rejected = []
+        accepted = []
+        for preset in [":automergeLinters", ":automergeTesters", ":automergeTypes"]:
+            nested = {"extends": [preset]}
+            rejected += [
+                nested,
+                {"extends": f"default{preset}", "automerge": False},
+                {"major": nested},
+                {"packageRules": [{**major, **nested}]},
+                {"packageRules": [{**major, "extends": f"default{preset}()"}]},
+                {"packageRules": [{**nested, "automerge": False}]},
+                {"packageRules": [{"major": nested}]},
+                {"packageRules": [{**major, "major": nested}]},
+            ]
+            accepted += [
+                {"minor": nested},
+                {"packageRules": [{"matchUpdateTypes": ["minor"], **nested}]},
+                {"packageRules": [{"matchUpdateTypes": ["minor"], "major": nested}]},
+            ]
+        self.assert_exit(1, rejected)
+        self.assert_exit(0, accepted)
+
+    def test_own_keys_override_builtin_presets(self):
+        configs = []
+        for preset in [":automergeAll", ":automergeMajor"]:
+            off = {"extends": [preset], "automerge": False}
+            configs += [
+                off,
+                {"extends": preset, "major": {"automerge": False}},
+                {"extends": [preset], "packageRules": [{"automerge": False}]},
+                {"packageRules": [off]},
+            ]
+        self.assert_exit(0, configs)
+
+    def test_later_builtin_preset_overrides_an_earlier_one(self):
+        on_off = [":automergeAll", ":automergeDisabled"]
+        self.assert_exit(
+            0,
+            [
+                {"extends": on_off},
+                {"packageRules": [{"extends": on_off}]},
+                {"automerge": True, "major": {"extends": ":automergeDisabled"}},
+            ],
+        )
+        self.assert_exit(1, [{"extends": on_off[::-1]}])
+
     def test_compliant_configs_are_accepted(self):
         self.assert_exit(
             0,
