@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
-use crate::engine::{Engine, Error, Notifier, Operation};
+use crate::engine::{Engine, Error, InFlight, Notifier, Operation};
 
 /// What a call can fail with. The names are in `tuna_system_core::dbus::error`.
 #[derive(Debug, zbus::DBusError)]
@@ -37,12 +37,28 @@ impl From<Error> for DbusError {
 
 pub struct System1 {
     engine: Arc<Engine>,
-    activity: Arc<tokio::sync::Notify>,
+    wake: Box<dyn Fn() + Send + Sync>,
 }
 
 impl System1 {
     pub fn new(engine: Arc<Engine>, activity: Arc<tokio::sync::Notify>) -> Self {
-        System1 { engine, activity }
+        Self::with_wake(engine, move || activity.notify_one())
+    }
+
+    /// `wake` is what tells the idle waiter that a call came or went.
+    pub fn with_wake(engine: Arc<Engine>, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        System1 {
+            engine,
+            wake: Box::new(wake),
+        }
+    }
+
+    /// Counts the incoming call as active, then wakes the idle waiter, in
+    /// this order: a waiter woken first could see the helper idle and quit.
+    fn register_call(&self) -> InFlight<'_> {
+        let call = self.engine.begin_call();
+        (self.wake)();
+        call
     }
 
     async fn call(
@@ -51,14 +67,14 @@ impl System1 {
         emitter: &SignalEmitter<'_>,
         op: Operation,
     ) -> Result<String, DbusError> {
-        self.activity.notify_one();
+        let call = self.register_call();
         let sender = header
             .sender()
             .ok_or_else(|| DbusError::NotAllowed("the caller has no bus name".into()))?
             .to_string();
         let tell = Tell(emitter.to_owned());
-        let result = self.engine.run(&sender, op, &tell).await;
-        self.activity.notify_one();
+        let result = self.engine.run_registered(call, &sender, op, &tell).await;
+        (self.wake)();
         Ok(result?)
     }
 }

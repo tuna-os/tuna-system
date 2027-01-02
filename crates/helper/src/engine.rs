@@ -118,6 +118,18 @@ impl Engine {
         self.active_calls.load(Ordering::Relaxed) != 0
     }
 
+    /// No operation runs and no call is in flight: the helper may quit.
+    pub fn is_idle(&self) -> bool {
+        self.current().is_none() && !self.has_active_calls()
+    }
+
+    /// Counts a call as running until the returned guard is dropped. The
+    /// service takes it before it wakes the idle waiter, so the helper cannot
+    /// see itself idle while a call arrives.
+    pub fn begin_call(&self) -> InFlight<'_> {
+        InFlight::new(&self.active_calls)
+    }
+
     /// Does one call. `notify` hears of it after the work slot is taken and
     /// after it is freed, so the service can announce the running operation.
     pub async fn run(
@@ -126,7 +138,19 @@ impl Engine {
         op: Operation,
         notify: &dyn Notifier,
     ) -> Result<String, Error> {
-        let _call = InFlight::new(&self.active_calls);
+        self.run_registered(self.begin_call(), sender, op, notify)
+            .await
+    }
+
+    /// Like `run`, for a call already counted by `begin_call`.
+    pub async fn run_registered(
+        &self,
+        call: InFlight<'_>,
+        sender: &str,
+        op: Operation,
+        notify: &dyn Notifier,
+    ) -> Result<String, Error> {
+        let _call = call;
         // Ask first, without holding the slot: a password dialog can wait long.
         self.authority
             .check(sender, op.action())
@@ -192,7 +216,7 @@ async fn exec(bootc: &dyn Bootc, args: &[&str]) -> Result<Output, Error> {
     })
 }
 
-struct InFlight<'a>(&'a AtomicUsize);
+pub struct InFlight<'a>(&'a AtomicUsize);
 
 impl<'a> InFlight<'a> {
     fn new(active_calls: &'a AtomicUsize) -> Self {
