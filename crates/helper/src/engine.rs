@@ -118,6 +118,11 @@ impl Engine {
         self.active_calls.load(Ordering::Relaxed) != 0
     }
 
+    /// No operation runs and no call is in flight: the helper may quit.
+    pub fn is_idle(&self) -> bool {
+        self.current().is_none() && !self.has_active_calls()
+    }
+
     /// Counts a call as running until the returned guard is dropped. The
     /// service takes it before it wakes the idle waiter, so the helper cannot
     /// see itself idle while a call arrives.
