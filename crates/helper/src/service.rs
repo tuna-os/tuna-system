@@ -55,7 +55,7 @@ impl System1 {
 
     /// Counts the incoming call as active, then wakes the idle waiter, in
     /// this order: a waiter woken first could see the helper idle and quit.
-    pub fn register_call(&self) -> InFlight<'_> {
+    fn register_call(&self) -> InFlight<'_> {
         let call = self.engine.begin_call();
         (self.wake)();
         call
